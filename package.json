@@ -1,0 +1,12 @@
+{
+  "name": "yantu-ledger",
+  "version": "1.2.0",
+  "private": true,
+  "type": "module",
+  "description": "沿途记账 —— 手机优先的本地行程、日常记账、相聚日历与相处时间线 PWA",
+  "scripts": {
+    "start": "node server.mjs",
+    "serve": "node server.mjs",
+    "test": "node --test tests/*.test.mjs"
+  }
+}

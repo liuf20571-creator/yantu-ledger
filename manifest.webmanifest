@@ -1,0 +1,89 @@
+{
+  "id": "./",
+  "name": "沿途记账",
+  "short_name": "沿途记账",
+  "description": "把每一次出发、每一笔花费和在一起的日子安静地记下来。手机优先、离线可用、数据只保存在本机的记账、相聚日历与相处时间线应用。",
+  "lang": "zh-CN",
+  "dir": "ltr",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "portrait-primary",
+  "background_color": "#f5f0e5",
+  "theme_color": "#1f4d3e",
+  "categories": ["finance", "travel", "productivity"],
+  "icons": [
+    {
+      "src": "./icons/icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "./icons/icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "./icons/icon-maskable-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "maskable"
+    }
+  ],
+  "shortcuts": [
+    {
+      "name": "记一笔",
+      "short_name": "记一笔",
+      "description": "马上记下一笔支出",
+      "url": "./#/add",
+      "icons": [
+        {
+          "src": "./icons/icon-192.png",
+          "sizes": "192x192",
+          "type": "image/png"
+        }
+      ]
+    },
+    {
+      "name": "查看统计",
+      "short_name": "统计",
+      "description": "看看钱都花在了哪里",
+      "url": "./#/stats",
+      "icons": [
+        {
+          "src": "./icons/icon-192.png",
+          "sizes": "192x192",
+          "type": "image/png"
+        }
+      ]
+    },
+    {
+      "name": "相聚日历",
+      "short_name": "相聚",
+      "description": "把见面的日子圈进日历，看看我们在一起多久",
+      "url": "./#/together",
+      "icons": [
+        {
+          "src": "./icons/icon-192.png",
+          "sizes": "192x192",
+          "type": "image/png"
+        }
+      ]
+    },
+    {
+      "name": "相处时间线",
+      "short_name": "时间线",
+      "description": "看看在一起的第几天、走过的城市和属于我们的纪念日",
+      "url": "./#/timeline",
+      "icons": [
+        {
+          "src": "./icons/icon-192.png",
+          "sizes": "192x192",
+          "type": "image/png"
+        }
+      ]
+    }
+  ]
+}

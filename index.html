@@ -1,0 +1,39 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+    <meta name="theme-color" content="#1f4d3e">
+    <meta name="color-scheme" content="light">
+    <meta name="description" content="沿途记账：把每一次出发、每一笔花费和在一起的日子，安静地记下来。手机优先、离线可用、数据只保存在本机的行程记账、相聚日历与相处时间线应用。">
+    <title>沿途记账 · 把路上的每一笔，轻轻记下</title>
+    <link rel="manifest" href="./manifest.webmanifest">
+    <link rel="icon" type="image/svg+xml" href="./icons/icon.svg">
+    <link rel="icon" type="image/png" sizes="32x32" href="./icons/favicon-32.png">
+    <link rel="apple-touch-icon" sizes="180x180" href="./icons/apple-touch-icon.png">
+    <meta name="apple-mobile-web-app-capable" content="yes">
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+    <meta name="apple-mobile-web-app-title" content="沿途记账">
+    <link rel="stylesheet" href="./src/styles.css">
+    <script type="module" src="./src/main.js"></script>
+  </head>
+  <body>
+    <div id="app">
+      <div class="boot-screen">
+        <div class="boot-loading">
+          <div class="brand-seal" aria-hidden="true">途</div>
+          <p>正在翻开账本…</p>
+        </div>
+      </div>
+    </div>
+    <noscript>
+      <div class="boot-screen">
+        <div class="boot-card">
+          <div class="brand-seal boot-seal" aria-hidden="true">途</div>
+          <h1 class="boot-title">需要启用 JavaScript</h1>
+          <p class="recovery-copy">沿途记账在你的浏览器里完成计算和保存，不会把账本发送到任何服务器。请在浏览器设置中允许这个页面运行 JavaScript，然后刷新页面。</p>
+        </div>
+      </div>
+    </noscript>
+  </body>
+</html>
