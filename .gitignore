@@ -1,0 +1,5 @@
+# Local tooling / secrets
+.wrangler/
+node_modules/
+.dev.vars
+*.log

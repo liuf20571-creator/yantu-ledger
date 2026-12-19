@@ -1,6 +1,6 @@
 /* 沿途记账的离线外壳。账本数据在 localStorage，不会进入缓存。 */
 
-const CACHE_NAME = 'yantu-ledger-shell-v5';
+const CACHE_NAME = 'yantu-ledger-shell-v9';
 
 const APP_SHELL = [
   './',
@@ -23,6 +23,10 @@ const APP_SHELL = [
   './src/core/together.js',
   './src/core/errors.js',
   './src/core/story.js',
+  './src/core/sync-crypto.js',
+  './src/core/sync.js',
+  './src/core/sync-api.js',
+  './src/core/sync-manager.js',
   './src/ui/router.js',
   './src/ui/icons.js',
   './src/ui/dom.js',
@@ -39,6 +43,7 @@ const APP_SHELL = [
   './src/ui/pages/profile.js',
   './src/ui/pages/options.js',
   './src/ui/pages/timeline.js',
+  './src/ui/pages/sync.js',
 ];
 
 self.addEventListener('install', (event) => {

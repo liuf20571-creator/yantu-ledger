@@ -36,9 +36,17 @@ function menuAction({ action, iconName, title, subtitle, endIcon = 'chevron-righ
   ].join('');
 }
 
-export function renderMe({ state }) {
+export function renderMe({ state, syncStatus }) {
   const totalCents = sumCents(state.entries);
   const tripCount = state.trips.length;
+  const syncConnected = Boolean(syncStatus?.connected);
+  const syncPending = Boolean(syncStatus?.pending);
+  const syncPaused = syncStatus?.autoSync === false;
+  const syncSubtitle = syncConnected
+    ? (syncPaused
+      ? '已连接共享账本 · 自动同步已暂停'
+      : syncPending ? '已连接共享账本 · 有修改等待同步' : '已连接共享账本 · 修改会自动同步')
+    : '用邀请口令，和另一半共用同一本账';
   return [
     '<div class="page page-me">',
     '<header class="tab-head">',
@@ -51,7 +59,7 @@ export function renderMe({ state }) {
     '<section class="card me-summary" aria-label="账本概况">',
     '<div class="me-summary-top">',
     '<div class="brand-seal me-seal" aria-hidden="true">途</div>',
-    '<div class="me-summary-copy"><p class="me-name">沿途记账</p><p class="me-sub">只保存在这台设备里的生活账本</p></div>',
+    `<div class="me-summary-copy"><p class="me-name">沿途记账</p><p class="me-sub">${syncConnected ? '两个人共用一本账 · 已开启端到端加密同步' : '只保存在这台设备里的生活账本'}</p></div>`,
     '</div>',
     '<div class="me-stats">',
     `<div><strong>${state.entries.length}</strong><span>笔流水</span></div>`,
@@ -59,6 +67,18 @@ export function renderMe({ state }) {
     `<div><strong>${state.cities.length}</strong><span>个城市</span></div>`,
     '</div>',
     `<p class="me-total">累计支出 <strong>${formatYuan(totalCents)}</strong></p>`,
+    '</section>',
+    '<section class="menu-section" aria-labelledby="me-sync-title">',
+    '<h2 class="menu-section-title" id="me-sync-title">两台设备</h2>',
+    '<div class="card menu-card me-sync-menu">',
+    menuLink({
+      href: '#/sync',
+      iconName: 'cloud',
+      title: '云同步',
+      subtitle: syncSubtitle,
+      badge: syncConnected ? (syncPaused ? '已暂停' : syncPending ? '待同步' : '已连接') : '',
+    }),
+    '</div>',
     '</section>',
     '<section class="menu-section" aria-labelledby="me-travel-title">',
     '<h2 class="menu-section-title" id="me-travel-title">旅行与预算</h2>',
@@ -113,7 +133,7 @@ export function renderMe({ state }) {
     '<section class="menu-section" aria-labelledby="me-data-title">',
     '<h2 class="menu-section-title" id="me-data-title">数据安全</h2>',
     '<div class="card data-card">',
-    `<div class="data-note">${icon('shield', 'icon', 20)}<p>所有数据只保存在当前浏览器，不会上传到云端。清除浏览器网站数据或换设备会丢失，记得定期备份。</p></div>`,
+    `<div class="data-note">${icon('shield', 'icon', 20)}<p>${syncConnected ? '已开启云同步：数据只在本机加密后上传，云端保存的是密文。清除浏览器网站数据前，请先确认已经同步或导出备份。' : '数据只保存在当前浏览器，不会上传到云端。清除浏览器网站数据或换设备会丢失，记得定期备份，也可以打开云同步。'}</p></div>`,
     '<div class="menu-card menu-card-inset">',
     menuAction({
       action: 'export-csv',
@@ -142,7 +162,7 @@ export function renderMe({ state }) {
     '<section class="menu-section" aria-labelledby="me-about-title">',
     `<h2 class="menu-section-title" id="me-about-title">关于沿途记账</h2>`,
     '<div class="card about-card">',
-    `<div class="about-head"><span class="about-mark" aria-hidden="true">${icon('compass', 'icon', 22)}</span><div><p class="about-name">沿途记账 <span class="about-version">v1.2.0</span></p><p class="about-tagline">把每一笔，记成旅途的标点。</p></div></div>`,
+    `<div class="about-head"><span class="about-mark" aria-hidden="true">${icon('compass', 'icon', 22)}</span><div><p class="about-name">沿途记账 <span class="about-version">v1.3.0</span></p><p class="about-tagline">把每一笔，记成旅途的标点。</p></div></div>`,
     '<details class="about-details">',
     '<summary>这些记账工具给了我们灵感</summary>',
     '<ul class="about-list">',
@@ -152,7 +172,7 @@ export function renderMe({ state }) {
     '<li><strong>沿途记账的取舍：</strong>只围绕「城市 + 用途 + 金额 + 付款人」，加上旅行小账本和相聚日历；不接银行卡、不卖广告、不做复杂资产账户。</li>',
     '</ul>',
     '</details>',
-    '<p class="about-footnote">纯本地 Web 应用，带离线缓存，可安装到主屏幕。没有账号，也没有云端。</p>',
+    '<p class="about-footnote">可安装到主屏幕的 Web 应用，带离线缓存。可以完全离线地当作本地账本使用，也可以开启端到端加密云同步，和另一半共用同一本账。</p>',
     '</div>',
     '</section>',
     bottomNav('me'),

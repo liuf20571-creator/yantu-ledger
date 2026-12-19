@@ -29,7 +29,7 @@ export function parseHash(hash) {
   let id = null;
   if (segments.length === 0 || (segments.length === 1 && first === 'home')) {
     name = 'home';
-  } else if (segments.length === 1 && ['ledger', 'stats', 'budget', 'me', 'options', 'add', 'together', 'timeline'].includes(first)) {
+  } else if (segments.length === 1 && ['ledger', 'stats', 'budget', 'me', 'options', 'add', 'together', 'timeline', 'sync'].includes(first)) {
     name = first;
   } else if (segments.length === 2 && first === 'edit') {
     name = 'edit';

@@ -32,6 +32,9 @@ const PATHS = {
   file: '<path d="M6 3.5h8l4 4v13H6Z"/><path d="M14 3.5v4h4M9 12h6M9 15.5h6"/>',
   refresh: '<path d="M20 11a8 8 0 0 0-14.6-3.5L4 9"/><path d="M4 4v5h5M4 13a8 8 0 0 0 14.6 3.5L20 15"/><path d="M20 20v-5h-5"/>',
   heart: '<path d="M12 20.2S4 15.4 4 9.3A4.3 4.3 0 0 1 12 7a4.3 4.3 0 0 1 8 2.3c0 6.1-8 10.9-8 10.9Z"/>',
+  cloud: '<path d="M7 18.5a4.5 4.5 0 0 1-.6-8.96A6 6 0 0 1 18 9.5a4.5 4.5 0 0 1 .2 9Z"/>',
+  copy: '<rect x="8" y="8" width="11" height="12" rx="2"/><path d="M16 8V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h2"/>',
+  link: '<path d="M10 13.5a4.2 4.2 0 0 0 6 0l3-3a4.2 4.2 0 0 0-6-6l-1.5 1.5"/><path d="M14 10.5a4.2 4.2 0 0 0-6 0l-3 3a4.2 4.2 0 0 0 6 6l1.5-1.5"/>',
 };
 
 export function icon(name, className = 'icon', size = 22) {

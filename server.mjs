@@ -47,7 +47,8 @@ const SECURITY_HEADERS = {
     "style-src 'self' 'unsafe-inline'",
     "img-src 'self' data: blob:",
     "font-src 'self' data:",
-    "connect-src 'self'",
+    // 云同步 API 在独立域名上：线上是 Cloudflare Worker，本地 E2E 用 8787 的模拟服务。
+    "connect-src 'self' https://*.pages.dev https://*.workers.dev http://127.0.0.1:8787",
     "manifest-src 'self'",
     "worker-src 'self'",
     "base-uri 'self'",

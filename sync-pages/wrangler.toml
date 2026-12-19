@@ -1,0 +1,11 @@
+name = "yantu-sync-api-7c8d"
+compatibility_date = "2026-12-19"
+pages_build_output_dir = "./public"
+
+# Cloudflare Pages 在中国大陆通常可以直接访问，而 workers.dev 的域名会受到干扰。
+# 因此同一个同步处理器同时发布到 Pages Functions，客户端默认使用 pages.dev 地址。
+# 该绑定只配置给 Pages；远端 Worker 的绑定在 sync-worker/wrangler.toml 中。
+[[d1_databases]]
+binding = "DB"
+database_name = "yantu-sync-db"
+database_id = "d3a3ac57-f327-4a16-89d4-f36d969ed150"

@@ -1,0 +1,10 @@
+name = "yantu-sync-api"
+main = "worker.js"
+compatibility_date = "2026-12-19"
+workers_dev = true
+
+# 已通过 `npx wrangler d1 create yantu-sync-db` 创建；下面的 ID 是这个 Worker 绑定的 D1 数据库。
+[[d1_databases]]
+binding = "DB"
+database_name = "yantu-sync-db"
+database_id = "d3a3ac57-f327-4a16-89d4-f36d969ed150"

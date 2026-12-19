@@ -40,6 +40,7 @@ import {
 } from '../core/story.js';
 import { buildCsv } from '../core/csv.js';
 import { parseBackup, serializeBackup } from '../core/backup.js';
+import { createSyncManager } from '../core/sync-manager.js';
 import { buildHash, parseHash } from './router.js';
 import { downloadText, esc, fileStamp } from './dom.js';
 import { icon } from './icons.js';
@@ -63,6 +64,7 @@ import { renderMe } from './pages/profile.js';
 import { renderOptions } from './pages/options.js';
 import { renderTogether } from './pages/together.js';
 import { renderAnniversaryForm, renderTimeline } from './pages/timeline.js';
+import { renderSync } from './pages/sync.js';
 
 const TITLES = {
   home: '首页',
@@ -81,7 +83,13 @@ const TITLES = {
   budget: '预算设置',
   me: '我的',
   options: '分类与选项',
+  sync: '云同步',
 };
+
+/** 这些页面没有未保存的输入，可以在收到云端更新后就地重绘。 */
+const LIVE_RERENDER_ROUTES = new Set([
+  'home', 'ledger', 'stats', 'trips', 'tripDetail', 'together', 'timeline', 'budget', 'me', 'options', 'sync',
+]);
 
 const FOCUS_BY_ERROR = {
   amountCents: '[name="amount"]',
@@ -136,7 +144,7 @@ function errorHtml() {
 }
 
 export class App {
-  constructor(root, store) {
+  constructor(root, store, options = {}) {
     this.root = root;
     this.store = store;
     this.view = null;
@@ -145,6 +153,16 @@ export class App {
     this.currentHash = '#/home';
     this.dirty = false;
     this.focusAfterRender = null;
+    this.sync = options.syncManager === undefined
+      ? createSyncManager({ store })
+      : options.syncManager;
+    this.syncBusy = null;
+    this.syncActionError = '';
+    this.syncJoinDraft = '';
+    this.syncUnsubscribe = null;
+    this.syncPollTimer = null;
+    this.syncOnlineHandler = null;
+    this.syncVisibilityHandler = null;
   }
 
   get state() {
@@ -169,8 +187,69 @@ export class App {
       event.preventDefault();
       event.returnValue = '';
     });
+    if (this.sync) {
+      this.sync.onStateApplied = ({ applied } = {}) => this.onSyncStateApplied(Boolean(applied));
+      this.syncUnsubscribe = this.sync.subscribe((status) => this.onSyncStatus(status));
+    }
     this.render();
     this.updateStorageBanner();
+    this.startSyncBackground();
+    this.bootstrapSync();
+  }
+
+  /**
+   * 自动同步既包括本机修改后的延迟推送，也包括定期拉取、网络恢复和回到前台时的检查。
+   * 这样另一半的新修改不必等本机也发生一次修改才会出现。
+   */
+  startSyncBackground() {
+    if (!this.sync || this.syncPollTimer !== null) return;
+    const pull = () => {
+      const status = this.sync?.getStatus();
+      if (!status?.connected || !status.autoSync) return;
+      this.sync.syncNow('background').catch(() => {});
+    };
+    this.syncPollTimer = window.setInterval(pull, 20000);
+    this.syncOnlineHandler = pull;
+    this.syncVisibilityHandler = () => {
+      if (document.visibilityState === 'visible') pull();
+    };
+    window.addEventListener('online', this.syncOnlineHandler);
+    document.addEventListener('visibilitychange', this.syncVisibilityHandler);
+  }
+
+  async bootstrapSync() {
+    if (!this.sync) return;
+    let status = null;
+    try {
+      status = await this.sync.init();
+    } catch (error) {
+      console.error('初始化云同步失败', error);
+      return;
+    }
+    if (this.route.name === 'sync' && !this.syncBusy) this.render({ keepScroll: true });
+    if (status?.connected && status.autoSync) {
+      try {
+        await this.sync.syncNow('startup');
+      } catch {
+        // 失败原因已经写入同步状态，同步页会自动显示。
+      }
+    }
+  }
+
+  onSyncStatus() {
+    if (this.route.name !== 'sync' || this.syncBusy) return;
+    this.render({ keepScroll: true });
+  }
+
+  onSyncStateApplied(applied) {
+    if (!applied || !this.sync) return;
+    if (this.route.name === 'sync') return;
+    if (this.dirty || !LIVE_RERENDER_ROUTES.has(this.route.name)) {
+      showToast('收到云端的新修改，已合并到本机；完成当前页面后就能看到');
+      return;
+    }
+    this.render({ keepScroll: true });
+    showToast('已合并云端的新修改，账本已更新');
   }
 
   updateStorageBanner() {
@@ -192,13 +271,27 @@ export class App {
   persist(nextState) {
     const result = this.store.commit(nextState);
     this.updateStorageBanner();
+    try {
+      this.sync?.notifyLocalChange();
+    } catch (error) {
+      console.error('通知云同步失败', error);
+    }
     return result;
   }
 
   render({ keepScroll = false } = {}) {
     this.currentHash = location.hash || '#/home';
     const route = parseHash(this.currentHash);
-    const ctx = { state: this.state, route, params: route.params, today: todayKey() };
+    const ctx = {
+      state: this.state,
+      route,
+      params: route.params,
+      today: todayKey(),
+      syncStatus: this.sync?.getStatus() || null,
+      syncBusy: this.syncBusy,
+      syncError: this.syncActionError,
+      syncJoinDraft: this.syncJoinDraft,
+    };
     let html = '';
     let title = TITLES[route.name] || '沿途记账';
     try {
@@ -219,6 +312,7 @@ export class App {
         case 'budget': html = renderBudget(ctx); break;
         case 'me': html = renderMe(ctx); break;
         case 'options': html = renderOptions(ctx); break;
+        case 'sync': html = renderSync(ctx); break;
         default: html = notFoundHtml(); title = '页面没有找到';
       }
     } catch (error) {
@@ -325,6 +419,12 @@ export class App {
         case 'export-backup': this.exportBackup(); break;
         case 'pick-restore': this.pickRestore(); break;
         case 'clear-data': await this.clearData(); break;
+        case 'sync-create': await this.createSharedLedgerAction(); break;
+        case 'sync-copy-invite': await this.copyInviteCode(); break;
+        case 'sync-now': await this.syncNowAction(); break;
+        case 'sync-toggle-auto': this.toggleAutoSync(); break;
+        case 'sync-disconnect': await this.disconnectSyncAction(); break;
+        case 'sync-reset-local': this.resetSyncSettings(); break;
         default: break;
       }
     } catch (error) {
@@ -602,7 +702,8 @@ export class App {
         case 'ledger-filters': this.submitLedgerFilters(form); break;
         case 'together-range': this.submitTogetherRange(form); break;
         case 'together-since': this.submitTogetherSince(form); break;
-        case 'anniversary': this.submitAnniversary(form); break;
+        case 'anniversary': await this.submitAnniversary(form); break;
+        case 'sync-join': await this.submitSyncJoin(form); break;
         default: break;
       }
     } catch (error) {
@@ -1127,6 +1228,148 @@ export class App {
     showToast('备份已下载，请妥善保存');
   }
 
+  // ---- 云同步 ----------------------------------------------------------------
+
+  async createSharedLedgerAction() {
+    if (!this.sync || this.syncBusy) return;
+    this.syncActionError = '';
+    this.syncBusy = 'create';
+    this.render({ keepScroll: true });
+    try {
+      await this.sync.createSharedLedger();
+      this.syncBusy = null;
+      this.syncJoinDraft = '';
+      showToast('共享账本已创建，把邀请口令交给另一半吧');
+      if (this.route.name === 'sync') this.render({ keepScroll: true });
+    } catch (error) {
+      this.syncBusy = null;
+      this.syncActionError = error?.message || '创建共享账本没有成功，请稍后再试';
+      if (this.route.name === 'sync') this.render({ keepScroll: true });
+      showToast(this.syncActionError, 'error');
+    }
+  }
+
+  async submitSyncJoin(form) {
+    if (!this.sync || this.syncBusy) return;
+    const field = form.elements.namedItem('inviteCode');
+    const raw = field ? String(field.value ?? '') : '';
+    this.syncJoinDraft = raw;
+    if (!raw.trim()) {
+      this.syncActionError = '请先粘贴对方发来的邀请口令。';
+      this.render({ keepScroll: true });
+      return;
+    }
+    this.syncActionError = '';
+    this.syncBusy = 'join';
+    this.render({ keepScroll: true });
+    try {
+      const result = await this.sync.joinSharedLedger(raw);
+      this.syncBusy = null;
+      this.syncJoinDraft = '';
+      showToast(result?.applied ? '已加入共享账本，两边的记录已经合并' : '已加入共享账本');
+      if (this.route.name === 'sync') this.render({ keepScroll: true });
+    } catch (error) {
+      this.syncBusy = null;
+      this.syncJoinDraft = raw;
+      this.syncActionError = error?.message || '没有加入共享账本，请检查口令后再试';
+      if (this.route.name === 'sync') this.render({ keepScroll: true });
+      showToast(this.syncActionError, 'error');
+    }
+  }
+
+  async syncNowAction() {
+    if (!this.sync || this.syncBusy || !this.sync.getStatus().connected) return;
+    this.syncActionError = '';
+    try {
+      const result = await this.sync.syncNow('manual');
+      if (result?.skipped) return;
+      showToast(result?.applied ? '同步完成，已合并云端的新修改' : '已同步，两边都是最新的');
+    } catch (error) {
+      showToast(error?.message || '同步没有完成，请稍后再试', 'error');
+    }
+    if (this.route.name === 'sync') this.render({ keepScroll: true });
+  }
+
+  toggleAutoSync() {
+    if (!this.sync || this.syncBusy) return;
+    const status = this.sync.getStatus();
+    if (!status.connected || status.phase === 'syncing') return;
+    this.syncActionError = '';
+    const next = this.sync.setAutoSync(!status.autoSync);
+    showToast(next ? '已开启自动同步' : '已暂停自动同步，之后可以手动同步');
+    if (next) {
+      // 暂停期间云端可能已经有了另一半的新修改，恢复时立刻对一次账。
+      this.sync.syncNow('auto-resume').catch(() => {});
+    }
+  }
+
+  async disconnectSyncAction() {
+    if (!this.sync || this.syncBusy) return;
+    if (!this.sync.getStatus().connected) return;
+    const confirmed = await confirmDialog({
+      title: '断开这台设备的云同步？',
+      message: '只是这台设备不再和共享账本连接，本机账本和云端的账本都会保留。以后仍可用同一个邀请口令重新加入。',
+      confirmText: '断开同步',
+      cancelText: '保持连接',
+      tone: 'danger',
+    });
+    if (!confirmed) return;
+    if (this.sync.getStatus().phase === 'syncing') {
+      showToast('正在同步，请稍等一会儿再断开', 'info');
+      return;
+    }
+    this.sync.disconnect();
+    this.syncBusy = null;
+    this.syncActionError = '';
+    this.syncJoinDraft = '';
+    showToast('已断开这台设备的云同步，本机和云端的账本都还在');
+    if (this.route.name === 'sync') this.render({ keepScroll: true });
+  }
+
+  resetSyncSettings() {
+    if (!this.sync) return;
+    this.sync.disconnect();
+    this.syncActionError = '';
+    this.syncJoinDraft = '';
+    showToast('已清除本机的同步设置，本机账本不受影响');
+    if (this.route.name === 'sync') this.render({ keepScroll: true });
+  }
+
+  async copyInviteCode() {
+    const code = this.sync?.getInviteCode?.();
+    if (!code) return;
+    let copied = false;
+    try {
+      if (navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(code);
+        copied = true;
+      }
+    } catch {
+      copied = false;
+    }
+    if (!copied) {
+      const scratch = document.createElement('textarea');
+      scratch.value = code;
+      scratch.setAttribute('readonly', '');
+      scratch.style.position = 'fixed';
+      scratch.style.opacity = '0';
+      scratch.style.pointerEvents = 'none';
+      document.body.appendChild(scratch);
+      try {
+        scratch.focus();
+        scratch.select();
+        copied = Boolean(document.execCommand?.('copy'));
+      } catch {
+        copied = false;
+      }
+      scratch.remove();
+    }
+    showToast(
+      copied ? '邀请口令已复制，发给另一半吧' : '复制没有成功，请长按口令手动选择复制',
+      copied ? 'success' : 'error',
+    );
+  }
+
   pickRestore() {
     const input = this.view.querySelector('[data-restore-input]');
     if (!input) return;
@@ -1165,10 +1408,14 @@ export class App {
     const currentCount = this.state.entries.length;
     const currentTrips = this.state.trips.length;
     const warnings = result.warnings.length > 0 ? `\n提醒：\n${result.warnings.join('\n')}\n` : '';
+    const syncConnected = Boolean(this.sync?.getStatus().connected);
+    const syncNote = syncConnected
+      ? '\n\n这台设备已连接共享账本：恢复结果会同步给另一半，备份里没有的现有记录也会从共享账本中移除。'
+      : '';
     const confirmed = await confirmDialog({
-      title: '用这份备份替换当前账本？',
-      message: `备份中包含 ${summary.entries} 笔流水、${summary.trips} 个行程、${summary.categories} 个用途、${summary.cities} 个城市、${summary.payers} 个付款人、${summary.anniversaries ?? 0} 个纪念日，以及相处时间线数据。\n恢复后会替换当前账本（当前有 ${currentCount} 笔流水、${currentTrips} 个行程），当前的自定义选项、预算、相处时间线与纪念日也会一并替换。${warnings}\n请确认是否用这份备份替换当前账本。`,
-      confirmText: '确认恢复',
+      title: syncConnected ? '用这份备份替换共享账本？' : '用这份备份替换当前账本？',
+      message: `备份中包含 ${summary.entries} 笔流水、${summary.trips} 个行程、${summary.categories} 个用途、${summary.cities} 个城市、${summary.payers} 个付款人、${summary.anniversaries ?? 0} 个纪念日，以及相处时间线数据。\n恢复后会替换当前账本（当前有 ${currentCount} 笔流水、${currentTrips} 个行程），当前的自定义选项、预算、相处时间线与纪念日也会一并替换。${warnings}${syncNote}\n请确认是否用这份备份替换当前账本。`,
+      confirmText: syncConnected ? '恢复并同步' : '确认恢复',
       cancelText: '取消',
       tone: 'danger',
     });
@@ -1187,10 +1434,11 @@ export class App {
   }
 
   async clearData() {
+    const syncConnected = Boolean(this.sync?.getStatus().connected);
     const confirmed = await confirmDialog({
-      title: '清空全部数据？',
-      message: `这会删除当前账本里的 ${this.state.entries.length} 笔流水、${this.state.trips.length} 个行程，并清空相处时间线里的开始日与 ${this.state.story?.anniversaries?.length || 0} 个纪念日；用途、城市、付款人、预算也会恢复为初始状态。\n清空后无法恢复，除非你手里有一份 JSON 备份。`,
-      confirmText: '清空全部数据',
+      title: syncConnected ? '清空共享账本？' : '清空全部数据？',
+      message: `这会删除当前账本里的 ${this.state.entries.length} 笔流水、${this.state.trips.length} 个行程，并清空相处时间线里的开始日与 ${this.state.story?.anniversaries?.length || 0} 个纪念日；用途、城市、付款人、预算也会恢复为初始状态。\n清空后无法恢复，除非你手里有一份 JSON 备份。${syncConnected ? '\n\n这台设备已连接共享账本：清空会同步删除云端的记录，另一半的设备也会被清空。如果只想解除这台设备的连接，请先取消，再使用「云同步 → 断开这台设备的同步」。' : ''}`,
+      confirmText: syncConnected ? '清空并同步删除' : '清空全部数据',
       cancelText: '保留我的账本',
       tone: 'danger',
     });
