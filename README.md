@@ -10,6 +10,13 @@
 
 它没有账号、后端、广告或第三方统计。所有数据只保存在当前浏览器的 `localStorage` 里，可导出 CSV 给 Excel 打开，也可用完整 JSON 备份迁移。
 
+## 在线使用
+
+- **手机 / 电脑固定网址**：<https://liuf20571-creator.github.io/yantu-ledger/>
+- **GitHub 仓库（公开源码）**：<https://github.com/liuf20571-creator/yantu-ledger>
+
+应用通过 GitHub Pages 以 HTTPS 托管，免费且不需要我这边保持开机。仓库里只有应用代码和界面截图，没有你的账本、相处开始日、纪念日或其他个人数据；这些内容只在你打开应用的设备浏览器里。每台设备、每个浏览器各自保存一份账本，彼此不会自动同步。
+
 | 首页 | 记一笔 | 城市统计 |
 | --- | --- | --- |
 | ![首页](docs/screenshots/final-home.png) | ![记一笔](docs/screenshots/final-add.png) | ![城市统计](docs/screenshots/final-stats-city.png) |
@@ -130,6 +137,7 @@ node server.mjs --help          # 查看所有选项
 
 ## 在手机上使用（PWA）
 
+- **已部署的固定网址**：<https://liuf20571-creator.github.io/yantu-ledger/>。iPhone 用 Safari 打开后点「分享 → 添加到主屏幕」；Android 用 Chrome 打开后点菜单里的「安装应用 / 添加到主屏幕」。第一次打开需要联网，之后离线也能打开已缓存的应用并读取本机数据。
 - **临时预览**：在电脑上 `node server.mjs` 用桌面浏览器即可；手机访问需要 HTTPS，或仅在可信局域网内用 `--host 0.0.0.0` 临时打开（无离线 / 安装能力）。
 - **日常使用**：把下面这些前端文件原样上传到任意支持 HTTPS 的静态托管（如 Cloudflare Pages、Netlify、GitHub Pages、Vercel，或自己的 Nginx）：
   - `index.html`
