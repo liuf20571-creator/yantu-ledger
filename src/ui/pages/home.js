@@ -201,7 +201,7 @@ export function renderHome({ state, params, today }) {
     `<div class="section-action">${textLink(buildHash('/ledger', { month: 'all' }), '全部明细')}</div></div>`,
     recentHtml,
     '</section>',
-    '<p class="privacy-note">' + icon('shield', 'icon', 15) + '账本只保存在这台设备里，不上传云端。</p>',
+    '<p class="privacy-note">' + icon('shield', 'icon', 15) + '账本默认只保存在这台设备；开启云同步时，只上传端到端加密后的账本。</p>',
     bottomNav('home'),
     '</div>',
   ].join('');

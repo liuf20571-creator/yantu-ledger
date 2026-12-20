@@ -52,7 +52,7 @@ export function payerAvatarPickerHtml(payer = null) {
     `<label class="btn btn-secondary btn-small payer-avatar-pick" for="${inputId}"><span data-payer-avatar-pick-text>${avatar ? '更换图片' : '选择图片'}</span></label>`,
     `<button type="button" class="btn btn-ghost btn-small payer-avatar-remove" data-action="payer-avatar-remove"${avatar ? '' : ' hidden'}>移除</button>`,
     '</div>',
-    '<p class="field-hint payer-avatar-hint">在本机居中裁成方形并压缩。只随账本保存，不上传到别处。</p>',
+    '<p class="field-hint payer-avatar-hint">在本机居中裁成方形并压缩。随账本保存；开启云同步时，头像也会随账本端到端加密同步。</p>',
     '<p class="payer-avatar-status" data-payer-avatar-status role="status" aria-live="polite"></p>',
     '<p class="field-error" data-error-for="avatar"></p>',
     '</div>',
