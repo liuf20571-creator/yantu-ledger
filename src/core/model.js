@@ -9,6 +9,7 @@ import { MAX_CENTS } from './money.js';
 import { addDaysKey, isDateKey, diffDaysInclusive, getTripStatus } from './dates.js';
 import { ValidationError } from './errors.js';
 import { createDefaultStory } from './story.js';
+import { isValidPayerAvatar } from './avatar.js';
 
 export { getTripStatus };
 export { ValidationError };
@@ -360,10 +361,26 @@ export function validateOption(state, kind, input, editingId = null) {
     }
     if (!isTripColorId(colorId)) errors.colorId = '请选择一种城市颜色';
   }
+  let avatar;
+  if (
+    kind === 'payer'
+    && input?.avatar !== undefined
+    && input.avatar !== null
+    && input.avatar !== ''
+  ) {
+    if (!isValidPayerAvatar(input.avatar)) errors.avatar = '头像格式不正确，请重新选择图片';
+    else avatar = input.avatar;
+  }
   if (Object.keys(errors).length > 0) return { errors, value: null };
   return {
     errors: {},
-    value: meta.hasEmoji ? { name, emoji } : kind === 'city' ? { name, colorId } : { name },
+    value: meta.hasEmoji
+      ? { name, emoji }
+      : kind === 'city'
+        ? { name, colorId }
+        : avatar
+          ? { name, avatar }
+          : { name },
   };
 }
 
@@ -387,7 +404,7 @@ export function updateOption(state, kind, id, input) {
   if (!existing) throw new ValidationError({ id: `这个${meta.label}已不存在` });
   const { errors, value } = validateOption(state, kind, { ...existing, ...input }, id);
   if (Object.keys(errors).length > 0) throw new ValidationError(errors);
-  const item = { ...existing, ...value };
+  const item = { id: existing.id, ...value };
   return {
     item,
     state: {

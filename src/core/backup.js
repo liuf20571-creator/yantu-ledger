@@ -7,6 +7,7 @@
 import { MAX_CENTS } from './money.js';
 import { addDaysKey, isDateKey } from './dates.js';
 import { MAX_ANNIVERSARIES, MAX_ANNIVERSARY_TITLE_LENGTH } from './story.js';
+import { isValidPayerAvatar } from './avatar.js';
 import {
   DEFAULT_PAYER_ID,
   MAX_NAME_LENGTH,
@@ -19,8 +20,8 @@ import {
 } from './model.js';
 
 export const BACKUP_FORMAT = 'yantu-ledger-backup';
-export const BACKUP_VERSION = 4;
-export const SUPPORTED_BACKUP_VERSIONS = [1, 2, 3, 4];
+export const BACKUP_VERSION = 5;
+export const SUPPORTED_BACKUP_VERSIONS = [1, 2, 3, 4, 5];
 
 const DATA_KEYS = ['entries', 'trips', 'categories', 'cities', 'payers', 'budgets', 'prefs'];
 const DATA_KEYS_V3 = [...DATA_KEYS, 'story'];
@@ -60,13 +61,13 @@ function isUsableId(value) {
   return typeof value === 'string' && value.length > 0 && value.length <= 100 && value === value.trim();
 }
 
-function checkObject(value, allowedKeys, label, errors) {
+function checkObject(value, allowedKeys, label, errors, optionalKeys = []) {
   if (!isPlainObject(value)) {
     errors.push(`${label} 应该是一个对象`);
     return false;
   }
   for (const key of allowedKeys) {
-    if (!Object.prototype.hasOwnProperty.call(value, key)) {
+    if (!Object.prototype.hasOwnProperty.call(value, key) && !optionalKeys.includes(key)) {
       errors.push(`${label} 缺少字段「${key}」`);
     }
   }
@@ -85,17 +86,20 @@ function validateOptionList(value, kind, label, errors, version = BACKUP_VERSION
   }
   const meta = OPTION_META[kind];
   const isCityColor = kind === 'city' && version >= 4;
+  const hasPayerAvatar = kind === 'payer' && version >= 5;
   const allowedKeys = meta.hasEmoji
     ? ['id', 'name', 'emoji']
     : isCityColor
       ? ['id', 'name', 'colorId']
-      : ['id', 'name'];
+      : hasPayerAvatar
+        ? ['id', 'name', 'avatar']
+        : ['id', 'name'];
   let list = [];
   const ids = new Set();
   const names = new Set();
   value.forEach((item, index) => {
     const where = `${label}第 ${index + 1} 项`;
-    if (!checkObject(item, allowedKeys, where, errors)) return;
+    if (!checkObject(item, allowedKeys, where, errors, hasPayerAvatar ? ['avatar'] : [])) return;
     let ok = true;
     if (!isUsableId(item.id)) {
       errors.push(`${where} 的 id 不合法`);
@@ -131,11 +135,18 @@ function validateOptionList(value, kind, label, errors, version = BACKUP_VERSION
       errors.push(`${where} 的颜色不合法`);
       ok = false;
     }
+    if (hasPayerAvatar && Object.prototype.hasOwnProperty.call(item, 'avatar')
+      && !isValidPayerAvatar(item.avatar)) {
+      errors.push(`${where} 的头像不合法`);
+      ok = false;
+    }
     if (ok) list.push(meta.hasEmoji
       ? { id: item.id, name: item.name, emoji: item.emoji }
       : isCityColor
         ? { id: item.id, name: item.name, colorId: item.colorId }
-        : { id: item.id, name: item.name });
+        : hasPayerAvatar && isValidPayerAvatar(item.avatar)
+          ? { id: item.id, name: item.name, avatar: item.avatar }
+          : { id: item.id, name: item.name });
   });
   if (kind === 'city') list = list.map(normalizeCityRecord);
   return list;
@@ -487,7 +498,7 @@ export function validateBackup(payload) {
   }
   const supported = SUPPORTED_BACKUP_VERSIONS.includes(payload.version);
   if (!supported) {
-    errors.push(`不支持的备份版本：${String(payload.version)}（当前支持版本 1、2、3、4）`);
+    errors.push(`不支持的备份版本：${String(payload.version)}（当前支持版本 ${SUPPORTED_BACKUP_VERSIONS.join('、')}）`);
   }
   if (!isTimestamp(payload.exportedAt)) errors.push('备份文件的导出时间不合法');
   const dataResult = validateStateData(payload.data, {

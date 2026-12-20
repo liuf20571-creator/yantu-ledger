@@ -69,6 +69,7 @@ import { renderOptions } from './pages/options.js';
 import { renderTogether } from './pages/together.js';
 import { renderAnniversaryForm, renderTimeline } from './pages/timeline.js';
 import { renderSync } from './pages/sync.js';
+import { payerAvatarHtml, processPayerAvatarFile } from './payer-avatar.js';
 
 const TITLES = {
   home: '首页',
@@ -112,6 +113,7 @@ const FOCUS_BY_ERROR = {
   colorId: '[name="colorId"]',
   range: '[name="from"]',
   emoji: '[name="emoji"]',
+  avatar: '[data-payer-avatar-file]',
   togetherSince: '[name="togetherSince"]',
 };
 
@@ -420,6 +422,7 @@ export class App {
         case 'clear-together-since': await this.clearTogetherSince(); break;
         case 'delete-anniversary': await this.deleteAnniversaryAction(el); break;
         case 'delete-option': await this.deleteOptionAction(el); break;
+        case 'payer-avatar-remove': this.removePayerAvatar(el); break;
         case 'export-csv': this.exportCsv(); break;
         case 'export-backup': this.exportBackup(); break;
         case 'pick-restore': this.pickRestore(); break;
@@ -484,6 +487,62 @@ export class App {
   }
 
   // ---- 记一笔表单：分类、城市搜索/新增、付款人新增 --------------------------
+
+  async changePayerAvatarFile(input) {
+    const form = input.closest('form');
+    if (!form || form.dataset.avatarBusy === '1') return;
+    const file = input.files?.[0];
+    if (!file) return;
+    form.dataset.avatarBusy = '1';
+    const status = form.querySelector('[data-payer-avatar-status]');
+    const submitButtons = [...form.querySelectorAll('button[type="submit"]')];
+    for (const button of submitButtons) button.disabled = true;
+    if (status) status.textContent = '正在读取并裁切图片…';
+    try {
+      const result = await processPayerAvatarFile(file);
+      if (!result.ok) {
+        this.setFieldError(form, 'avatar', result.error);
+        if (status) status.textContent = '';
+        showToast(result.error, 'error');
+        return;
+      }
+      const hidden = form.querySelector('[data-payer-avatar-value]');
+      const preview = form.querySelector('[data-payer-avatar-preview]');
+      if (hidden) hidden.value = result.dataUrl;
+      if (preview) preview.innerHTML = payerAvatarHtml({ avatar: result.dataUrl }, { size: 'lg' });
+      const remove = form.querySelector('[data-action="payer-avatar-remove"]');
+      if (remove) remove.hidden = false;
+      const pickText = form.querySelector('[data-payer-avatar-pick-text]');
+      if (pickText) pickText.textContent = '更换图片';
+      this.clearFieldError(form, 'avatar');
+      if (status) status.textContent = '新头像已准备好，保存后生效。';
+      this.dirty = true;
+    } catch (error) {
+      this.unexpected(error);
+    } finally {
+      delete form.dataset.avatarBusy;
+      for (const button of submitButtons) button.disabled = false;
+      input.value = '';
+    }
+  }
+
+  removePayerAvatar(el) {
+    const form = el.closest('form');
+    if (!form) return;
+    const hidden = form.querySelector('[data-payer-avatar-value]');
+    const preview = form.querySelector('[data-payer-avatar-preview]');
+    const input = form.querySelector('[data-payer-avatar-file]');
+    if (hidden) hidden.value = '';
+    if (preview) preview.innerHTML = payerAvatarHtml(null, { size: 'lg' });
+    el.hidden = true;
+    if (input) input.value = '';
+    const pickText = form.querySelector('[data-payer-avatar-pick-text]');
+    if (pickText) pickText.textContent = '选择图片';
+    const status = form.querySelector('[data-payer-avatar-status]');
+    if (status) status.textContent = '将使用默认头像，保存后生效。';
+    this.clearFieldError(form, 'avatar');
+    this.dirty = true;
+  }
 
   entryForm(el) {
     return el.closest('form[data-form="entry"]');
@@ -797,6 +856,10 @@ export class App {
     if (!target) return;
     if (target.matches('[data-restore-input]')) {
       this.handleRestoreFile(target);
+      return;
+    }
+    if (target.matches('[data-payer-avatar-file]')) {
+      this.changePayerAvatarFile(target);
       return;
     }
     if (target.closest('form[data-dirty-form]')) this.dirty = true;
@@ -1119,6 +1182,7 @@ export class App {
     const input = { name: valueOf('name') };
     if (kind === 'category') input.emoji = valueOf('emoji');
     if (kind === 'city') input.colorId = valueOf('colorId');
+    if (kind === 'payer') input.avatar = valueOf('avatar');
     try {
       const { item, state } = addOption(this.state, kind, input);
       const persisted = this.persist(state);
@@ -1145,6 +1209,7 @@ export class App {
     const input = { name: valueOf('name') };
     if (kind === 'category') input.emoji = valueOf('emoji');
     if (kind === 'city') input.colorId = valueOf('colorId');
+    if (kind === 'payer') input.avatar = valueOf('avatar');
     try {
       const { item, state } = updateOption(this.state, kind, id, input);
       const persisted = this.persist(state);

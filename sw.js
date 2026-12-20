@@ -1,6 +1,6 @@
 /* 沿途记账的离线外壳。账本数据在 localStorage，不会进入缓存。 */
 
-const CACHE_NAME = 'yantu-ledger-shell-v10';
+const CACHE_NAME = 'yantu-ledger-shell-v12';
 
 const APP_SHELL = [
   './',
@@ -16,6 +16,7 @@ const APP_SHELL = [
   './src/main.js',
   './src/core/money.js',
   './src/core/dates.js',
+  './src/core/avatar.js',
   './src/core/model.js',
   './src/core/csv.js',
   './src/core/backup.js',
@@ -33,6 +34,7 @@ const APP_SHELL = [
   './src/ui/feedback.js',
   './src/ui/components.js',
   './src/ui/app.js',
+  './src/ui/payer-avatar.js',
   './src/ui/pages/home.js',
   './src/ui/pages/entry.js',
   './src/ui/pages/ledger.js',

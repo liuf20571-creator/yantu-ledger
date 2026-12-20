@@ -7,8 +7,8 @@ import { validateStateData } from './backup.js';
 
 export const STORAGE_KEY = 'yantu-ledger:state:v1';
 export const ENVELOPE_FORMAT = 'yantu-ledger';
-export const ENVELOPE_VERSION = 4;
-export const SUPPORTED_ENVELOPE_VERSIONS = [1, 2, 3, 4];
+export const ENVELOPE_VERSION = 5;
+export const SUPPORTED_ENVELOPE_VERSIONS = [1, 2, 3, 4, 5];
 
 export function serializeState(state) {
   return JSON.stringify({

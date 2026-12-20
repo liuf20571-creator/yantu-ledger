@@ -11,6 +11,7 @@ import {
   validateStateData,
 } from '../src/core/backup.js';
 import {
+  ENVELOPE_VERSION,
   STORAGE_KEY,
   createLocalStorageAdapter,
   createStore,
@@ -121,7 +122,7 @@ test('备份：空文件、坏 JSON、错误格式与版本一律拒绝', () => 
   assert.equal(validateBackup([]).ok, false);
   expectRejected(changed((payload) => { payload.format = 'other-ledger'; }), 'format');
   expectRejected(changed((payload) => { payload.format = 'yantu-ledger'; }), 'format');
-  expectRejected(changed((payload) => { payload.version = 5; }), '不支持的备份版本');
+  expectRejected(changed((payload) => { payload.version = BACKUP_VERSION + 1; }), '不支持的备份版本');
   expectRejected(changed((payload) => { payload.version = '1'; }), '不支持的备份版本');
   expectRejected(changed((payload) => { delete payload.version; }), '缺少字段「version」');
   expectRejected(changed((payload) => { payload.exportedAt = 'not-a-date'; }), '导出时间');
@@ -254,7 +255,7 @@ test('本机存储解析：首次为空生成初始账本，正常数据完整�
   const raw = serializeState(state);
   const envelope = JSON.parse(raw);
   assert.equal(envelope.format, 'yantu-ledger');
-  assert.equal(envelope.version, 4);
+  assert.equal(envelope.version, ENVELOPE_VERSION);
   assert.equal(Object.keys(envelope).length, 3);
   const loaded = loadState(raw);
   assert.equal(loaded.status, 'ok');
@@ -269,7 +270,7 @@ test('本机存储解析：损坏数据保留原文并说明原因，不自动�
     '[]',
     'null',
     JSON.stringify({ format: 'other', version: 1, state: createInitialState() }),
-    JSON.stringify({ format: 'yantu-ledger', version: 5, state: createInitialState() }),
+    JSON.stringify({ format: 'yantu-ledger', version: ENVELOPE_VERSION + 1, state: createInitialState() }),
     JSON.stringify({ format: 'yantu-ledger', version: 1, state: { entries: [] } }),
   ];
   for (const raw of rawCases) {
@@ -417,7 +418,7 @@ test('备份颜色与城市：v4 往返保留，重复颜色合法，逐日行�
   const state = sampleState();
   state.trips.push({ ...state.trips[0], id: 'trip_2', name: '复查', colorId: state.trips[0].colorId });
   const backup = buildBackup(state, EXPORTED);
-  assert.equal(backup.version, 4);
+  assert.equal(backup.version, BACKUP_VERSION);
   assert.equal(backup.data.trips[0].colorId, 'terracotta');
   assert.deepEqual(backup.data.trips[0].itinerary, []);
   const parsed = parseBackup(serializeBackup(state, EXPORTED));
@@ -460,7 +461,7 @@ test('备份颜色：v1 旧备份可导入，按日期补色并输出 v4', () =>
   assert.equal(parsed.state.trips.find((trip) => trip.id === 'trip_early').colorId, 'terracotta');
   assert.equal(parsed.state.trips.find((trip) => trip.id === 'trip_1').colorId, 'amber');
   assert.equal(parsed.state.trips.find((trip) => trip.id === 'trip_late').colorId, 'olive');
-  assert.equal(buildBackup(parsed.state).version, 4);
+  assert.equal(buildBackup(parsed.state).version, BACKUP_VERSION);
   assert.ok(buildBackup(parsed.state).data.trips.every((trip) => typeof trip.colorId === 'string'));
   assert.ok(buildBackup(parsed.state).data.trips.every((trip) => Array.isArray(trip.itinerary) && trip.itinerary.length === 0));
   assert.ok(parsed.state.cities.every((city) => typeof city.colorId === 'string'));
@@ -486,7 +487,7 @@ test('本机存储颜色：v1、v2 旧信封迁移，v3 转逐日行程，v4 坏
   assert.equal(loaded.state.trips[0].cityId, undefined);
   assert.deepEqual(loaded.state.story, { togetherSince: null, anniversaries: [] });
   assert.equal(loaded.raw, legacyRaw);
-  assert.equal(JSON.parse(serializeState(loaded.state)).version, 4);
+  assert.equal(JSON.parse(serializeState(loaded.state)).version, ENVELOPE_VERSION);
   assert.equal(JSON.parse(serializeState(loaded.state)).state.trips[0].colorId, 'terracotta');
   assert.ok(loaded.state.cities.every((city) => typeof city.colorId === 'string'));
 

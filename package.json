@@ -1,6 +1,6 @@
 {
   "name": "yantu-ledger",
-  "version": "1.4.0",
+  "version": "1.5.0",
   "private": true,
   "type": "module",
   "description": "沿途记账 —— 手机优先的行程、日常记账、相聚日历、相处时间线与端到端加密双人云同步 PWA",

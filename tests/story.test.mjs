@@ -36,7 +36,7 @@ import {
   serializeBackup,
   validateBackup,
 } from '../src/core/backup.js';
-import { loadState, serializeState } from '../src/core/storage.js';
+import { ENVELOPE_VERSION, loadState, serializeState } from '../src/core/storage.js';
 
 const NOW = '2026-12-19T08:00:00.000Z';
 
@@ -359,8 +359,8 @@ test('备份 v4：故事与逐日行程往返，版本与摘要正确', () => {
   state = setTogetherSince(state, '2024-05-20', { today: '2026-12-19' });
   state = addAnniversary(state, { title: '第一次见面', date: '2024-05-20', yearly: true }, { id: 'anniv_1', now: NOW }).state;
   const backup = buildBackup(state, '2026-12-19T09:00:00.000Z');
-  assert.equal(backup.version, 4);
-  assert.equal(BACKUP_VERSION, 4);
+  assert.equal(backup.version, BACKUP_VERSION);
+  assert.equal(BACKUP_VERSION, 5);
   assert.deepEqual(backup.data.story, state.story);
   assert.deepEqual(backup.data.trips[0].itinerary, state.trips[0].itinerary);
   const parsed = parseBackup(serializeBackup(state, '2026-12-19T09:00:00.000Z'));
@@ -431,7 +431,7 @@ test('备份：v1/v2 旧数据补默认故事与空行程，v3 单个相聚城�
   assert.deepEqual(parsed.state.story, { togetherSince: null, anniversaries: [] });
   assert.ok(parsed.state.trips.every((trip) => Array.isArray(trip.itinerary) && trip.itinerary.length === 0));
   assert.ok(parsed.state.trips.every((trip) => typeof trip.colorId === 'string'));
-  assert.equal(buildBackup(parsed.state).version, 4);
+  assert.equal(buildBackup(parsed.state).version, BACKUP_VERSION);
   assert.equal(buildBackup(parsed.state).data.trips[0].colorId, state.trips[0].colorId);
 
   const v3 = JSON.parse(serializeBackup(state, '2026-12-19T09:00:00.000Z'));
@@ -449,7 +449,7 @@ test('备份：v1/v2 旧数据补默认故事与空行程，v3 单个相聚城�
     { date: '2026-12-03', cityId: 'city_beijing' },
   ]);
   assert.deepEqual(parsedV3.state.trips[3].itinerary, []);
-  assert.equal(buildBackup(parsedV3.state).version, 4);
+  assert.equal(buildBackup(parsedV3.state).version, BACKUP_VERSION);
 
   const v1 = JSON.parse(serializeBackup(state, '2026-12-19T09:00:00.000Z'));
   v1.version = 1;
@@ -477,7 +477,7 @@ test('本机存储：v2 旧信封升级，v4 完整往返与坏 story 原样保�
   assert.deepEqual(loaded.state.story, { togetherSince: null, anniversaries: [] });
   assert.ok(loaded.state.trips.every((trip) => Array.isArray(trip.itinerary) && trip.itinerary.length === 0));
   assert.equal(loaded.raw, legacyRaw);
-  assert.equal(JSON.parse(serializeState(loaded.state)).version, 4);
+  assert.equal(JSON.parse(serializeState(loaded.state)).version, ENVELOPE_VERSION);
   assert.deepEqual(loadState(serializeState(state)).state.story, state.story);
 
   const bad = JSON.parse(serializeState(state));

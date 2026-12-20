@@ -22,6 +22,7 @@ import { buildHash } from '../router.js';
 import { esc } from '../dom.js';
 import { icon } from '../icons.js';
 import { bottomNav, emptyState, monthSwitcher } from '../components.js';
+import { payerAvatarHtml } from '../payer-avatar.js';
 
 const DIMENSIONS = [
   { key: 'city', label: '城市', filterKey: 'cityId', icon: 'pin', prompt: '钱都花在哪些城市了' },
@@ -46,12 +47,15 @@ function renderBreakdown(state, month, dim, totalCents) {
     const percent = Math.min(100, Math.max(0, Number(group.percent) || 0));
     const href = buildHash('/ledger', { month, [config.filterKey]: group.key });
     const emoji = dim === 'category' && group.emoji ? `<span class="breakdown-emoji" aria-hidden="true">${esc(group.emoji)}</span>` : '';
-    const cityColor = dim === 'city' ? getCityColor(state, group.id) : null;
+    const cityColor = dim === 'city' ? getCityColor(state, group.key) : null;
     const cityDot = cityColor ? `<span class="breakdown-city-dot" style="background:${cityColor.value}" aria-hidden="true"></span>` : '';
+    const payerAvatar = dim === 'payer'
+      ? payerAvatarHtml(state.payers.find((item) => item.id === group.key), { size: 'sm' })
+      : '';
     return [
-      `<a class="breakdown-row ${cityColor ? `trip-tone-${cityColor.id}` : `tone-${index % 6}`}" href="${esc(href)}">`,
+      `<a class="breakdown-row${dim === 'payer' ? ' breakdown-row-payer' : ''} ${cityColor ? `trip-tone-${cityColor.id}` : `tone-${index % 6}`}" href="${esc(href)}">`,
       '<span class="breakdown-head">',
-      `<span class="breakdown-label">${emoji}${cityDot}${esc(group.label)}</span>`,
+      `<span class="breakdown-label">${emoji}${cityDot}${payerAvatar}${esc(group.label)}</span>`,
       `<span class="breakdown-amount">${formatYuan(group.totalCents)}</span>`,
       '</span>',
       `<span class="breakdown-track" aria-hidden="true"><span class="breakdown-fill" style="width:${percent.toFixed(2)}%"></span></span>`,

@@ -11,6 +11,7 @@ import {
 } from '../../core/model.js';
 import { esc } from '../dom.js';
 import { icon } from '../icons.js';
+import { payerAvatarHtml } from '../payer-avatar.js';
 import {
   emptyState,
   subpageBar,
@@ -92,7 +93,7 @@ export function getCitySearchResult(state, rawQuery, selectedId) {
 
 export function payerChoicesHtml(state, selectedId) {
   return state.payers
-    .map((payer) => `<button type="button" class="chip" data-action="picker-pick-payer" data-value="${esc(payer.id)}" aria-pressed="${payer.id === selectedId}">${esc(payer.name)}</button>`)
+    .map((payer) => `<button type="button" class="chip payer-chip" data-action="picker-pick-payer" data-value="${esc(payer.id)}" aria-pressed="${payer.id === selectedId}">${payerAvatarHtml(payer, { size: 'sm' })}<span>${esc(payer.name)}</span></button>`)
     .join('');
 }
 

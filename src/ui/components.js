@@ -15,6 +15,7 @@ import {
 import { buildHash } from './router.js';
 import { esc } from './dom.js';
 import { icon } from './icons.js';
+import { payerAvatarHtml } from './payer-avatar.js';
 
 export const TRIP_STATUS_LABEL = {
   ongoing: '进行中',
@@ -118,16 +119,17 @@ export function entryRow(state, entry, opts = {}) {
   const city = entry.cityId
     ? state.cities.find((item) => item.id === entry.cityId)?.name || '未知城市'
     : '未填城市';
-  const payer = state.payers.find((item) => item.id === entry.payerId)?.name || '未知付款人';
+  const payerRecord = state.payers.find((item) => item.id === entry.payerId);
+  const payer = payerRecord?.name || '未知付款人';
   const trip = entry.tripId
     ? state.trips.find((item) => item.id === entry.tripId)?.name || '未知行程'
     : null;
   const cityColor = entry.cityId ? getCityColor(state, entry.cityId) : null;
   const meta = [];
-  if (showDate) meta.push(formatDateCN(entry.date, { weekday: true }));
-  meta.push(city);
-  meta.push(payer);
-  if (showTrip && trip) meta.push(trip);
+  if (showDate) meta.push(`<span>${esc(formatDateCN(entry.date, { weekday: true }))}</span>`);
+  meta.push(`<span class="entry-city">${cityColor ? `<i class="entry-city-dot" style="background:${cityColor.value}" aria-hidden="true"></i>` : ''}${esc(city)}</span>`);
+  meta.push(`<span class="entry-payer">${payerAvatarHtml(payerRecord, { size: 'xs' })}<span>${esc(payer)}</span></span>`);
+  if (showTrip && trip) meta.push(`<span>${esc(trip)}</span>`);
   const href = buildHash(`/edit/${encodeURIComponent(entry.id)}`);
   const label = `${categoryName} ${formatYuan(entry.amountCents)}，${formatDateCN(entry.date)}，${city}，${payer}${entry.note ? `，${entry.note}` : ''}`;
   return [
@@ -139,11 +141,7 @@ export function entryRow(state, entry, opts = {}) {
     entry.note ? `<span class="entry-note">${esc(entry.note)}</span>` : '',
     '</span>',
     '<span class="entry-meta">',
-    meta.map((part) => (
-      part === city
-        ? `<span class="entry-city">${cityColor ? `<i class="entry-city-dot" style="background:${cityColor.value}" aria-hidden="true"></i>` : ''}${esc(part)}</span>`
-        : `<span>${esc(part)}</span>`
-    )).join('<span class="meta-dot" aria-hidden="true">·</span>'),
+    meta.join('<span class="meta-dot" aria-hidden="true">·</span>'),
     outside ? '<span class="entry-flag">行程日期外</span>' : '',
     '</span>',
     '</span>',

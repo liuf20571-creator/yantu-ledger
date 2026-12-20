@@ -9,6 +9,7 @@ import { buildHash } from '../router.js';
 import { esc } from '../dom.js';
 import { icon } from '../icons.js';
 import { subpageBar } from '../components.js';
+import { payerAvatarHtml, payerAvatarPickerHtml } from '../payer-avatar.js';
 
 const TYPES = [
   {
@@ -33,7 +34,7 @@ const TYPES = [
     plural: '付款人',
     icon: 'user',
     placeholder: '新的付款人，如：朋友',
-    hint: '付款人至少保留一个。记账时默认选中上次使用的付款人。',
+    hint: '付款人至少保留一个。记账时默认选中上次使用的付款人，也可以给付款人换一张头像。',
   },
 ];
 
@@ -94,6 +95,7 @@ function editForm(state, kind, item) {
     '</label>',
     '</div>',
     cityColor ? cityColorField(state, cityColor.id) : '',
+    kind === 'payer' ? payerAvatarPickerHtml(item) : '',
     '<span class="field-error" data-error-for="name" hidden></span>',
     '<span class="field-error" data-error-for="emoji" hidden></span>',
     '<div class="option-edit-actions">',
@@ -130,18 +132,23 @@ export function renderOptions({ state, params }) {
         if (item.id === editingId) return editForm(state, typeParam, item);
         const editHref = buildHash('/options', { type: typeParam, edit: item.id });
         const cityColor = typeParam === 'city' ? getCityColor(state, item.id) : null;
+        const editControl = typeParam === 'payer'
+          ? `<a class="option-edit-link" href="${esc(editHref)}">${icon('edit', 'icon', 16)}<span>编辑 / 换头像</span></a>`
+          : `<a class="icon-btn icon-btn-small" href="${esc(editHref)}" aria-label="编辑${esc(type.label)}「${esc(item.name)}」">${icon('edit', 'icon', 18)}</a>`;
         return [
           `<div class="option-row" data-option-id="${esc(item.id)}">`,
           meta.hasEmoji
             ? `<span class="option-emoji" aria-hidden="true">${esc(item.emoji)}</span>`
-            : `<span class="option-icon${cityColor ? ' option-city-icon' : ''}" aria-hidden="true"${cityColor ? ` style="background:${cityColor.soft};color:${cityColor.value}"` : ''}>${icon(type.icon, 'icon', 20)}</span>`,
+            : typeParam === 'payer'
+              ? payerAvatarHtml(item, { size: 'md', className: 'option-avatar' })
+              : `<span class="option-icon${cityColor ? ' option-city-icon' : ''}" aria-hidden="true"${cityColor ? ` style="background:${cityColor.soft};color:${cityColor.value}"` : ''}>${icon(type.icon, 'icon', 20)}</span>`,
           '<span class="option-copy">',
           `<span class="option-name">${esc(item.name)}</span>`,
           `<span class="option-meta">${esc(usageText(state, typeParam, item))}</span>`,
           '</span>',
           editing
             ? ''
-            : `<a class="icon-btn icon-btn-small" href="${esc(editHref)}" aria-label="编辑${esc(type.label)}「${esc(item.name)}」">${icon('edit', 'icon', 18)}</a>`
+            : editControl
               + `<button type="button" class="icon-btn icon-btn-small icon-btn-danger" data-action="delete-option" data-kind="${esc(typeParam)}" data-id="${esc(item.id)}" aria-label="删除${esc(type.label)}「${esc(item.name)}」">${icon('trash', 'icon', 18)}</button>`,
           '</div>',
         ].join('');
@@ -166,6 +173,7 @@ export function renderOptions({ state, params }) {
     '</label>',
     `<button class="btn btn-primary option-add-btn" type="submit">${icon('plus', 'icon', 19)}添加</button>`,
     '</div>',
+    typeParam === 'payer' ? payerAvatarPickerHtml() : '',
     '<span class="field-error" data-error-for="name" hidden></span>',
     typeParam === 'city' ? cityColorField(state, getDefaultNewCityColorId(state), '新城市的颜色') : '',
     '<span class="field-error" data-error-for="emoji" hidden></span>',

@@ -310,7 +310,7 @@ test('合并后引用修复：被另一端删除或缺失的用途、付款人�
 test('同步文档校验：拒绝坏版本、重复 id、时钟格式错误与记录/墓碑并存', () => {
   const state = baseState();
   const doc = docFor(state);
-  assert.equal(validateStateData(state, { version: 4 }).errors.length, 0);
+  assert.equal(validateStateData(state).errors.length, 0);
   const badVersion = { ...doc, v: 3 };
   assert.throws(() => mergeSyncDocs(badVersion, doc), /同步文档格式不正确/);
   const duplicate = structuredClone(doc);

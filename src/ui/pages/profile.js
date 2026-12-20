@@ -162,7 +162,7 @@ export function renderMe({ state, syncStatus }) {
     '<section class="menu-section" aria-labelledby="me-about-title">',
     `<h2 class="menu-section-title" id="me-about-title">关于沿途记账</h2>`,
     '<div class="card about-card">',
-    `<div class="about-head"><span class="about-mark" aria-hidden="true">${icon('compass', 'icon', 22)}</span><div><p class="about-name">沿途记账 <span class="about-version">v1.4.0</span></p><p class="about-tagline">把每一笔，记成旅途的标点。</p></div></div>`,
+      `<div class="about-head"><span class="about-mark" aria-hidden="true">${icon('compass', 'icon', 22)}</span><div><p class="about-name">沿途记账 <span class="about-version">v1.5.0</span></p><p class="about-tagline">把每一笔，记成旅途的标点。</p></div></div>`,
     '<details class="about-details">',
     '<summary>这些记账工具给了我们灵感</summary>',
     '<ul class="about-list">',

@@ -13,7 +13,8 @@ import { addDaysKey, isDateKey } from './dates.js';
 import {
   createInitialState, DEFAULT_PAYER_ID, isTripColorId, normalizeCityRecord,
 } from './model.js';
-import { validateStateData } from './backup.js';
+import { BACKUP_VERSION, validateStateData } from './backup.js';
+import { isValidPayerAvatar } from './avatar.js';
 
 export const SYNC_DOC_VERSION = 2;
 export const LEGACY_SYNC_DOC_VERSION = 1;
@@ -232,6 +233,13 @@ export function normalizeStateForSync(rawState) {
   );
   if (state.categories.length === 0) state.categories = cloneJson(base.categories);
   if (state.payers.length === 0) state.payers = cloneJson(base.payers);
+  state.payers = state.payers.map((payer) => {
+    if (isPlainObject(payer) && Object.prototype.hasOwnProperty.call(payer, 'avatar')
+      && !isValidPayerAvatar(payer.avatar)) {
+      delete payer.avatar;
+    }
+    return payer;
+  });
 
   const categoryIds = new Set(state.categories.filter((item) => item && typeof item.id === 'string').map((item) => item.id));
   const cityIds = new Set(state.cities.filter((item) => item && typeof item.id === 'string').map((item) => item.id));
@@ -292,7 +300,7 @@ export function normalizeStateForSync(rawState) {
   state.prefs.lastCityId = rawPrefs.lastCityId !== null && cityIds.has(rawPrefs.lastCityId) ? rawPrefs.lastCityId : null;
   state.prefs.lastPayerId = rawPrefs.lastPayerId !== null && payerIds.has(rawPrefs.lastPayerId) ? rawPrefs.lastPayerId : firstPayer;
 
-  const result = validateStateData(state, { version: 4 });
+  const result = validateStateData(state, { version: BACKUP_VERSION });
   if (result.errors.length > 0) {
     throw new Error(`同步账本校验失败：${result.errors.join('；')}`);
   }
