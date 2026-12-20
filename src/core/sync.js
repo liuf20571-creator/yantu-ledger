@@ -9,10 +9,14 @@
  * - 合并后修复引用关系，例如付款人被另一端删除时把付款人落回首选项。
  */
 
-import { createInitialState, DEFAULT_PAYER_ID } from './model.js';
+import { addDaysKey, isDateKey } from './dates.js';
+import {
+  createInitialState, DEFAULT_PAYER_ID, isTripColorId, normalizeCityRecord,
+} from './model.js';
 import { validateStateData } from './backup.js';
 
-export const SYNC_DOC_VERSION = 1;
+export const SYNC_DOC_VERSION = 2;
+export const LEGACY_SYNC_DOC_VERSION = 1;
 export const RECORD_COLLECTIONS = ['entries', 'trips', 'categories', 'cities', 'payers', 'anniversaries'];
 export const BUDGET_CATEGORY_PREFIX = 'budget.category.';
 
@@ -100,6 +104,41 @@ export function createEmptySyncDoc() {
   };
 }
 
+function upgradeRecordValue(name, value) {
+  if (name === 'cities') return normalizeCityRecord(value);
+  if (name !== 'trips') return cloneJson(value);
+  const next = cloneJson(value);
+  if (!Array.isArray(next.itinerary)) next.itinerary = [];
+  if (isDateKey(next.startDate) && isDateKey(next.endDate) &&
+      next.startDate <= next.endDate && next.cityId && !Array.isArray(value.itinerary)) {
+    let date = next.startDate;
+    while (date <= next.endDate) {
+      next.itinerary.push({ date, cityId: next.cityId });
+      date = addDaysKey(date, 1);
+    }
+  }
+  if (!isTripColorId(next.colorId)) next.colorId = 'terracotta';
+  delete next.cityId;
+  return next;
+}
+
+/**
+ * 把 v1 同步文档无损升级到 v2：只升级记录内容，保留所有时钟、墓碑与标量。
+ * 两台设备升级后比对的是同一份 v4 账本形状，因此不会凭空产生修改。
+ */
+export function upgradeSyncDoc(input) {
+  if (!input || typeof input !== 'object') return input;
+  if (input.v !== LEGACY_SYNC_DOC_VERSION) return cloneJson(input);
+  const doc = cloneJson(input);
+  doc.v = SYNC_DOC_VERSION;
+  for (const name of RECORD_COLLECTIONS) {
+    for (const record of doc.collections[name].records) {
+      record.v = upgradeRecordValue(name, record.v);
+    }
+  }
+  return doc;
+}
+
 function collectionFromState(state, name) {
   if (name === 'anniversaries') return Array.isArray(state.story?.anniversaries) ? state.story.anniversaries : [];
   return Array.isArray(state[name]) ? state[name] : [];
@@ -143,6 +182,9 @@ export function createSyncDoc(state, { nowMs = Date.now(), clientId } = {}) {
  * 需要修复引用时请接着调用 normalizeStateForSync。
  */
 export function projectSyncState(doc) {
+  const upgraded = upgradeSyncDoc(doc);
+  assertValidSyncDoc(upgraded);
+  doc = upgraded;
   const list = (name) => doc.collections[name].records.map((record) => cloneJson(record.v));
   const state = {
     entries: list('entries'),
@@ -185,6 +227,9 @@ export function normalizeStateForSync(rawState) {
     prefs: { lastCityId: null, lastPayerId: DEFAULT_PAYER_ID },
     story: { togetherSince: raw.story?.togetherSince ?? null, anniversaries: records(raw.story?.anniversaries) },
   };
+  state.cities = state.cities.map((city) =>
+    isPlainObject(city) && typeof city.id === 'string' ? normalizeCityRecord(city) : city,
+  );
   if (state.categories.length === 0) state.categories = cloneJson(base.categories);
   if (state.payers.length === 0) state.payers = cloneJson(base.payers);
 
@@ -205,7 +250,30 @@ export function normalizeStateForSync(rawState) {
     if (entry.tripId !== null && !tripIds.has(entry.tripId)) entry.tripId = null;
   }
   for (const trip of state.trips) {
-    if (isPlainObject(trip) && trip.cityId !== null && !cityIds.has(trip.cityId)) trip.cityId = null;
+    if (!isPlainObject(trip)) continue;
+    const source = Array.isArray(trip.itinerary)
+      ? trip.itinerary
+      : trip.cityId && isDateKey(trip.startDate) && isDateKey(trip.endDate) && trip.cityId
+        ? (() => {
+            const list = [];
+            let date = trip.startDate;
+            while (date <= trip.endDate) {
+              list.push({ date, cityId: trip.cityId });
+              date = addDaysKey(date, 1);
+            }
+            return list;
+          })()
+        : [];
+    const byDate = new Map();
+    for (const day of source) {
+      if (!day || !isDateKey(day.date) || !cityIds.has(day.cityId)) continue;
+      if (isDateKey(trip.startDate) && isDateKey(trip.endDate) &&
+          (day.date < trip.startDate || day.date > trip.endDate)) continue;
+      byDate.set(day.date, { date: day.date, cityId: day.cityId });
+    }
+    trip.itinerary = [...byDate.values()].sort((a, b) => a.date.localeCompare(b.date));
+    delete trip.cityId;
+    if (!isTripColorId(trip.colorId)) trip.colorId = 'terracotta';
   }
 
   const rawBudget = isPlainObject(raw.budgets) ? raw.budgets : {};
@@ -224,7 +292,7 @@ export function normalizeStateForSync(rawState) {
   state.prefs.lastCityId = rawPrefs.lastCityId !== null && cityIds.has(rawPrefs.lastCityId) ? rawPrefs.lastCityId : null;
   state.prefs.lastPayerId = rawPrefs.lastPayerId !== null && payerIds.has(rawPrefs.lastPayerId) ? rawPrefs.lastPayerId : firstPayer;
 
-  const result = validateStateData(state, { version: 3 });
+  const result = validateStateData(state, { version: 4 });
   if (result.errors.length > 0) {
     throw new Error(`同步账本校验失败：${result.errors.join('；')}`);
   }
@@ -237,7 +305,7 @@ export function normalizeStateForSync(rawState) {
  */
 export function diffStateToSyncDoc(baseDoc, nextState, { nowMs = Date.now(), clientId } = {}) {
   if (!isSyncClock(baseDoc?.hlc)) throw new Error('同步基线文档格式不正确');
-  const doc = cloneJson(baseDoc);
+  const doc = upgradeSyncDoc(assertValidSyncDoc(baseDoc));
   let cursor = doc.hlc;
   let changed = false;
   const tick = () => {
@@ -337,8 +405,8 @@ function maxClockInDoc(doc) {
  * 记录值、删除状态和字段值都按 LWW 规则决定，因此两份文档交换顺序时数据结果一致。
  */
 export function mergeSyncDocs(first, second) {
-  assertValidSyncDoc(first);
-  assertValidSyncDoc(second);
+  first = upgradeSyncDoc(assertValidSyncDoc(first));
+  second = upgradeSyncDoc(assertValidSyncDoc(second));
   const result = createEmptySyncDoc();
   for (const name of RECORD_COLLECTIONS) {
     const a = first.collections[name];
@@ -418,7 +486,9 @@ export function assertValidSyncDoc(doc) {
     throw new Error(`同步文档格式不正确：${message}`);
   };
   if (!isPlainObject(doc)) fail('根节点应为对象');
-  if (doc.v !== SYNC_DOC_VERSION) fail(`不支持的同步文档版本 ${String(doc.v)}`);
+  if (doc.v !== SYNC_DOC_VERSION && doc.v !== LEGACY_SYNC_DOC_VERSION) {
+    fail(`不支持的同步文档版本 ${String(doc.v)}`);
+  }
   if (!isSyncClock(doc.hlc)) fail('缺少有效的时间指针');
   if (!isPlainObject(doc.collections)) fail('collections 应为对象');
   for (const name of RECORD_COLLECTIONS) {

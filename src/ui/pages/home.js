@@ -1,6 +1,7 @@
 import { formatPercent, formatYuan } from '../../core/money.js';
 import { formatDateCN, isMonthKey } from '../../core/dates.js';
 import {
+  getCityColor,
   getCategoryBudgetStatuses,
   getEntriesForMonth,
   getMonthlyBudgetStatus,
@@ -35,9 +36,11 @@ function cityFootprints(state, monthEntries, month) {
   const groups = groupEntries(state, monthEntries, 'city').slice(0, 3);
   const statsHref = buildHash('/stats', { month, dim: 'city' });
   const rows = groups
-    .map((group) => [
+    .map((group) => {
+      const cityColor = getCityColor(state, group.key);
+      return [
       `<a class="city-row" href="${esc(statsHref)}">`,
-      `<span class="city-medallion" aria-hidden="true">${icon('pin', 'icon', 19)}</span>`,
+      `<span class="city-medallion" aria-hidden="true"${cityColor ? ` style="background:${cityColor.soft};color:${cityColor.value}"` : ''}>${icon('pin', 'icon', 19)}</span>`,
       '<span class="city-info">',
       `<span class="city-name">${esc(group.label)}</span>`,
       `<span class="city-sub">${group.count} 笔 · 占比 ${esc(formatPercent(group.percent))}</span>`,
@@ -45,7 +48,8 @@ function cityFootprints(state, monthEntries, month) {
       `<span class="city-amount">${formatYuan(group.totalCents)}</span>`,
       icon('chevron-right', 'icon row-chevron', 18),
       '</a>',
-    ].join(''))
+    ].join('');
+    })
     .join('');
   return [
     '<section class="home-section" aria-labelledby="home-cities-title">',

@@ -291,18 +291,55 @@ test('时间线：按开始日期年份倒序分组、组内倒序，天数含�
   assert.equal(getTripDayCount({ startDate: '2026-12-19', endDate: '2026-12-19' }), 1);
 });
 
-test('行程的相聚城市：可为空、可修改、非法引用被拒绝', () => {
+test('行程的城市安排：可为空、可修改、非法引用被拒绝，旧 cityId 展开为逐日', () => {
   let state = createInitialState();
-  const added = makeTrip(state, { name: '北京见面', startDate: '2026-12-20', endDate: '2026-12-22', cityId: 'city_beijing' }, 'trip_bj');
+  const added = makeTrip(state, {
+    name: '北京见面',
+    startDate: '2026-12-20',
+    endDate: '2026-12-22',
+    itinerary: [
+      { date: '2026-12-20', cityId: 'city_beijing' },
+      { date: '2026-12-22', cityId: 'city_shanghai' },
+    ],
+  }, 'trip_bj');
   state = added.state;
-  assert.equal(added.trip.cityId, 'city_beijing');
-  assert.equal(validateTrip(state, { name: '新行程', startDate: '2026-12-20', endDate: '2026-12-21' }).value.cityId, null);
-  assert.ok(validateTrip(state, { name: '坏城市', startDate: '2026-12-20', endDate: '2026-12-21', cityId: 'city_missing' }).errors.cityId);
-  // 编辑时省略 cityId 会保留原值，传空则清除。
+  assert.deepEqual(added.trip.itinerary, [
+    { date: '2026-12-20', cityId: 'city_beijing' },
+    { date: '2026-12-22', cityId: 'city_shanghai' },
+  ]);
+  assert.deepEqual(validateTrip(state, { name: '新行程', startDate: '2026-12-20', endDate: '2026-12-21' }).value.itinerary, []);
+  assert.ok(validateTrip(state, {
+    name: '坏城市', startDate: '2026-12-20', endDate: '2026-12-21',
+    itinerary: [{ date: '2026-12-20', cityId: 'city_missing' }],
+  }).errors.itinerary);
+  assert.ok(validateTrip(state, {
+    name: '越界', startDate: '2026-12-20', endDate: '2026-12-21',
+    itinerary: [{ date: '2026-12-22', cityId: 'city_beijing' }],
+  }).errors.itinerary);
+  assert.ok(validateTrip(state, {
+    name: '重复日期', startDate: '2026-12-20', endDate: '2026-12-21',
+    itinerary: [
+      { date: '2026-12-20', cityId: 'city_beijing' },
+      { date: '2026-12-20', cityId: 'city_shanghai' },
+    ],
+  }).errors.itinerary);
+  // 编辑时省略 itinerary 会保留仍在日期范围内原安排，显式传空数组则清除。
   const kept = updateTrip(state, 'trip_bj', { name: '北京见面', startDate: '2026-12-20', endDate: '2026-12-23' });
-  assert.equal(kept.trip.cityId, 'city_beijing');
-  const cleared = updateTrip(state, 'trip_bj', { ...kept.trip, cityId: null });
-  assert.equal(cleared.trip.cityId, null);
+  assert.deepEqual(kept.trip.itinerary, state.trips[0].itinerary);
+  const shortened = updateTrip(state, 'trip_bj', { name: '北京见面', startDate: '2026-12-20', endDate: '2026-12-21' });
+  assert.deepEqual(shortened.trip.itinerary, [{ date: '2026-12-20', cityId: 'city_beijing' }]);
+  const cleared = updateTrip(state, 'trip_bj', { ...kept.trip, itinerary: [] });
+  assert.deepEqual(cleared.trip.itinerary, []);
+
+  // v1.3 只传一个 cityId：仍可用，并展开为覆盖行程每天的安排。
+  const legacy = makeTrip(createInitialState(), {
+    name: '旧调用方式', startDate: '2026-12-20', endDate: '2026-12-22', cityId: 'city_beijing',
+  }, 'trip_legacy').trip;
+  assert.deepEqual(legacy.itinerary, [
+    { date: '2026-12-20', cityId: 'city_beijing' },
+    { date: '2026-12-21', cityId: 'city_beijing' },
+    { date: '2026-12-22', cityId: 'city_beijing' },
+  ]);
 });
 
 test('城市选项：被行程标记为相聚城市时不可删除，解除后可删除', () => {
@@ -317,15 +354,15 @@ test('城市选项：被行程标记为相聚城市时不可删除，解除后�
   assert.equal(addOption(createInitialState(), 'city', { name: '新城市' }).item.name, '新城市');
 });
 
-test('备份 v3：故事与行程城市往返，版本与摘要正确', () => {
+test('备份 v4：故事与逐日行程往返，版本与摘要正确', () => {
   let state = cityState();
   state = setTogetherSince(state, '2024-05-20', { today: '2026-12-19' });
   state = addAnniversary(state, { title: '第一次见面', date: '2024-05-20', yearly: true }, { id: 'anniv_1', now: NOW }).state;
   const backup = buildBackup(state, '2026-12-19T09:00:00.000Z');
-  assert.equal(backup.version, 3);
-  assert.equal(BACKUP_VERSION, 3);
+  assert.equal(backup.version, 4);
+  assert.equal(BACKUP_VERSION, 4);
   assert.deepEqual(backup.data.story, state.story);
-  assert.equal(backup.data.trips[0].cityId, 'city_beijing');
+  assert.deepEqual(backup.data.trips[0].itinerary, state.trips[0].itinerary);
   const parsed = parseBackup(serializeBackup(state, '2026-12-19T09:00:00.000Z'));
   assert.equal(parsed.ok, true);
   assert.deepEqual(parsed.state.story, state.story);
@@ -338,7 +375,7 @@ test('备份 v3：故事与行程城市往返，版本与摘要正确', () => {
   assert.equal(state.story.togetherSince, '2024-05-20');
 });
 
-test('备份 v3 校验：story 与 trip.cityId 的坏数据都被拒绝', () => {
+test('备份 v4 校验：story 与 trip.itinerary 的坏数据都被拒绝', () => {
   let state = cityState();
   state = setTogetherSince(state, '2024-05-20', { today: '2026-12-19' });
   state = addAnniversary(state, { title: '第一次见面', date: '2024-05-20', yearly: true }, { id: 'anniv_1', now: NOW }).state;
@@ -357,9 +394,17 @@ test('备份 v3 校验：story 与 trip.cityId 的坏数据都被拒绝', () => 
     [(payload) => { delete payload.data.story.anniversaries[0].yearly; }, '缺少字段'],
     [(payload) => { payload.data.story.anniversaries.push({ ...payload.data.story.anniversaries[0] }); }, '重复'],
     [(payload) => { payload.data.story.anniversaries = Array.from({ length: 51 }, (_, index) => ({ ...anniversaryTemplate, id: `anniv_${index}` })); }, '最多'],
-    [(payload) => { payload.data.trips[0].cityId = 'city_missing'; }, '相聚城市'],
-    [(payload) => { payload.data.trips[0].cityId = ''; }, '相聚城市'],
-    [(payload) => { delete payload.data.trips[0].cityId; }, '缺少字段'],
+    [(payload) => { delete payload.data.trips[0].itinerary; }, '缺少字段'],
+    [(payload) => { payload.data.trips[0].itinerary = 'bad'; }, '城市安排'],
+    [(payload) => { payload.data.trips[0].itinerary = [{ date: '2026-12-01', cityId: 'city_missing' }]; }, '城市安排'],
+    [(payload) => { payload.data.trips[0].itinerary = [{ date: '2026-12-10', cityId: 'city_beijing' }]; }, '城市安排'],
+    [(payload) => {
+      payload.data.trips[0].itinerary = [
+        { date: '2026-12-01', cityId: 'city_beijing' },
+        { date: '2026-12-01', cityId: 'city_shanghai' },
+      ];
+    }, '城市安排'],
+    [(payload) => { payload.data.trips[0].itinerary[0].extra = 1; }, '城市安排'],
   ];
   for (const [mutator, part] of cases) {
     const payload = base();
@@ -370,49 +415,69 @@ test('备份 v3 校验：story 与 trip.cityId 的坏数据都被拒绝', () => 
     assert.ok(result.errors.some((message) => message.includes(part)), `${part} in ${result.errors.join(' | ')}`);
   }
   const valid = base();
-  valid.data.trips[0].cityId = null;
+  valid.data.trips[0].itinerary = [];
   assert.equal(validateBackup(valid).ok, true);
 });
 
-test('备份与存储：v2 旧数据迁移为完整 v3，保留颜色并补默认故事与城市', () => {
+test('备份：v1/v2 旧数据补默认故事与空行程，v3 单个相聚城市展开为逐日', () => {
   const state = cityState();
   const payload = JSON.parse(serializeBackup(state, '2026-12-19T09:00:00.000Z'));
   payload.version = 2;
   delete payload.data.story;
-  for (const trip of payload.data.trips) delete trip.cityId;
+  for (const trip of payload.data.trips) delete trip.itinerary;
+  for (const city of payload.data.cities) delete city.colorId;
   const parsed = validateBackup(payload);
   assert.equal(parsed.ok, true, parsed.errors.join(' | '));
   assert.deepEqual(parsed.state.story, { togetherSince: null, anniversaries: [] });
-  assert.deepEqual(parsed.state.trips.map((trip) => trip.cityId), [null, null, null, null, null]);
+  assert.ok(parsed.state.trips.every((trip) => Array.isArray(trip.itinerary) && trip.itinerary.length === 0));
   assert.ok(parsed.state.trips.every((trip) => typeof trip.colorId === 'string'));
-  assert.equal(buildBackup(parsed.state).version, 3);
+  assert.equal(buildBackup(parsed.state).version, 4);
   assert.equal(buildBackup(parsed.state).data.trips[0].colorId, state.trips[0].colorId);
+
+  const v3 = JSON.parse(serializeBackup(state, '2026-12-19T09:00:00.000Z'));
+  v3.version = 3;
+  for (const city of v3.data.cities) delete city.colorId;
+  for (const trip of v3.data.trips) {
+    trip.cityId = trip.itinerary[0]?.cityId || null;
+    delete trip.itinerary;
+  }
+  const parsedV3 = validateBackup(v3);
+  assert.equal(parsedV3.ok, true, parsedV3.errors.join(' | '));
+  assert.deepEqual(parsedV3.state.trips[0].itinerary, [
+    { date: '2026-12-01', cityId: 'city_beijing' },
+    { date: '2026-12-02', cityId: 'city_beijing' },
+    { date: '2026-12-03', cityId: 'city_beijing' },
+  ]);
+  assert.deepEqual(parsedV3.state.trips[3].itinerary, []);
+  assert.equal(buildBackup(parsedV3.state).version, 4);
 
   const v1 = JSON.parse(serializeBackup(state, '2026-12-19T09:00:00.000Z'));
   v1.version = 1;
   delete v1.data.story;
-  for (const trip of v1.data.trips) { delete trip.cityId; delete trip.colorId; }
+  for (const city of v1.data.cities) delete city.colorId;
+  for (const trip of v1.data.trips) { delete trip.cityId; delete trip.colorId; delete trip.itinerary; }
   const parsedV1 = validateBackup(v1);
   assert.equal(parsedV1.ok, true, parsedV1.errors.join(' | '));
   assert.deepEqual(parsedV1.state.story, { togetherSince: null, anniversaries: [] });
   assert.ok(parsedV1.state.trips.every((trip) => typeof trip.colorId === 'string'));
-  assert.ok(parsedV1.state.trips.every((trip) => trip.cityId === null));
+  assert.ok(parsedV1.state.trips.every((trip) => Array.isArray(trip.itinerary) && trip.itinerary.length === 0));
 });
 
-test('本机存储：v2 旧信封升级，v3 完整往返与坏 story 原样保留拒绝', () => {
+test('本机存储：v2 旧信封升级，v4 完整往返与坏 story 原样保留拒绝', () => {
   let state = cityState();
   state = setTogetherSince(state, '2024-05-20', { today: '2026-12-19' });
   const legacy = JSON.parse(serializeState(state));
   legacy.version = 2;
   delete legacy.state.story;
-  for (const trip of legacy.state.trips) delete trip.cityId;
+  for (const trip of legacy.state.trips) delete trip.itinerary;
+  for (const city of legacy.state.cities) delete city.colorId;
   const legacyRaw = JSON.stringify(legacy);
   const loaded = loadState(legacyRaw);
-  assert.equal(loaded.status, 'ok');
+  assert.equal(loaded.status, 'ok', JSON.stringify(loaded.errors));
   assert.deepEqual(loaded.state.story, { togetherSince: null, anniversaries: [] });
-  assert.ok(loaded.state.trips.every((trip) => trip.cityId === null));
+  assert.ok(loaded.state.trips.every((trip) => Array.isArray(trip.itinerary) && trip.itinerary.length === 0));
   assert.equal(loaded.raw, legacyRaw);
-  assert.equal(JSON.parse(serializeState(loaded.state)).version, 3);
+  assert.equal(JSON.parse(serializeState(loaded.state)).version, 4);
   assert.deepEqual(loadState(serializeState(state)).state.story, state.story);
 
   const bad = JSON.parse(serializeState(state));

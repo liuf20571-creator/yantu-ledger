@@ -1,5 +1,11 @@
 import { formatDateCN, getTripStatus } from '../../core/dates.js';
-import { getTripColor } from '../../core/model.js';
+import {
+  getCityColor,
+  getTripColor,
+  getTripColorIdForDate,
+  getTripItinerarySummary,
+  TRIP_COLORS,
+} from '../../core/model.js';
 import {
   getAnniversaryById,
   getAnniversaryOverview,
@@ -28,8 +34,13 @@ function rangeLabel(trip) {
 }
 
 function cityNameOf(state, trip) {
-  const city = (state.cities || []).find((item) => item.id === trip.cityId);
-  return city ? city.name : '未标记城市';
+  const ids = getTripItinerarySummary(trip).cityIds;
+  const names = ids.map((id) => (state.cities || []).find((item) => item.id === id)?.name).filter(Boolean);
+  return names.length ? names.join('、') : '未标记城市';
+}
+
+function colorOn(state, trip, date) {
+  return getTripColor(getTripColorIdForDate(state, trip, date)) || getTripColor(trip.colorId) || TRIP_COLORS[0];
 }
 
 function sinceDetailsHtml(state, today) {
@@ -87,7 +98,7 @@ function milestoneHeroHtml(state, today) {
 function nextMeetingHtml(state, today) {
   const next = getNextMeeting(state, { today });
   if (next.kind === 'ongoing') {
-    const color = getTripColor(next.trip.colorId);
+    const color = colorOn(state, next.trip, today);
     const leftCopy = next.daysLeft > 0 ? `这段相处还有 ${next.daysLeft} 天，慢慢过。` : '今天是这段相处的最后一天，好好告别。';
     return `
       <section class="card timeline-meeting timeline-meeting-ongoing trip-tone-${color.id}" data-next-meeting="ongoing">
@@ -103,7 +114,7 @@ function nextMeetingHtml(state, today) {
     `;
   }
   if (next.kind === 'upcoming') {
-    const color = getTripColor(next.trip.colorId);
+    const color = colorOn(state, next.trip, next.trip.startDate);
     const title = next.daysUntil > 0
       ? `还有 <strong>${next.daysUntil}</strong> 天`
       : '明天就见';
@@ -140,13 +151,14 @@ function cityStatsHtml(state, today) {
   const rows = stats.groups.map((group) => {
     const width = Math.max(4, Math.round((group.days / maxDays) * 100));
     const nameIcon = group.isUnassigned ? 'info' : 'pin';
+    const cityColor = group.cityId ? getCityColor(state, group.cityId) : null;
     return `
-      <div class="timeline-city-row${group.isUnassigned ? ' is-unassigned' : ''}">
+      <div class="timeline-city-row${group.isUnassigned ? ' is-unassigned' : ''}${cityColor ? ` trip-tone-${cityColor.id}` : ''}">
         <div class="timeline-city-row-head">
-          <span class="timeline-city-name"><span class="timeline-city-name-icon" aria-hidden="true">${icon(nameIcon, 'icon', 14)}</span>${esc(group.name)}</span>
+          <span class="timeline-city-name"><span class="timeline-city-name-icon" aria-hidden="true"${cityColor ? ` style="color:${cityColor.value}"` : ''}>${icon(nameIcon, 'icon', 14)}</span>${esc(group.name)}</span>
           <span class="timeline-city-days"><strong>${group.days}</strong> 天</span>
         </div>
-        <div class="timeline-city-track" aria-hidden="true"><span style="width: ${width}%"></span></div>
+        <div class="timeline-city-track" aria-hidden="true"><span style="width: ${width}%${cityColor ? `; background:${cityColor.value}` : ''}"></span></div>
         <p class="timeline-city-meta">${group.tripCount} 段行程 · 占已发生一起日 ${group.percent.toFixed(1)}%</p>
       </div>
     `;
@@ -156,13 +168,13 @@ function cityStatsHtml(state, today) {
     ? `
       <p class="timeline-city-lead">截至今天，已经一起度过 <strong>${stats.totalDays}</strong> 天${hasCity ? `，走过的城市有 <strong>${stats.cityCount}</strong> 座` : ''}。</p>
       <div class="timeline-city-list">${rows}</div>
-      ${stats.unassignedTripCount > 0 ? `<p class="timeline-city-tip">${icon('info', 'icon', 16)}<span>有 ${stats.unassignedTripCount} 段行程还没标记相聚城市，已归入「未标记城市」。<a class="timeline-inline-link" href="#/trips">去行程账本补上 ${icon('chevron-right', 'icon', 14)}</a></span></p>` : ''}
+      ${stats.unassignedTripCount > 0 ? `<p class="timeline-city-tip">${icon('info', 'icon', 16)}<span>有 ${stats.unassignedTripCount} 段行程还有日子没安排城市，已归入「未标记城市」。<a class="timeline-inline-link" href="#/trips">去行程账本补上 ${icon('chevron-right', 'icon', 14)}</a></span></p>` : ''}
       <p class="timeline-section-note">只统计到今天为止已经发生的日子。同一城市里重叠的行程只算一次；同一日期跨城市时，会分别计入所在城市。</p>
     `
     : emptyState({
       iconName: 'pin',
       title: '还没有一起走过的日子',
-      text: '给已发生的行程选上「相聚城市」，这里就会记住你们把日子落在了哪座城市。',
+      text: '给已发生的行程安排每天所在的城市，这里就会记住你们把日子落在了哪座城市。',
       actionHtml: `<a class="btn btn-secondary btn-small" href="#/trips">去行程账本</a>`,
       compact: true,
     });
@@ -263,7 +275,7 @@ function journeyHtml(state, today, params, fromParam) {
     return `<a class="timeline-year-chip${item.year === group.year ? ' is-active' : ''}" href="${esc(href)}"${item.year === group.year ? ' aria-current="true"' : ''}>${esc(item.year)}</a>`;
   }).join('');
   const items = group.trips.map((trip) => {
-    const color = getTripColor(trip.colorId);
+    const color = colorOn(state, trip, trip.startDate);
     const status = getTripStatus(trip, today);
     const city = cityNameOf(state, trip);
     const href = buildHash(`/trips/${encodeURIComponent(trip.id)}`);

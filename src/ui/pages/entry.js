@@ -6,6 +6,7 @@ import {
 import {
   DEFAULT_PAYER_ID,
   findTripForDate,
+  getTripCityIdForDate,
   sortTrips,
 } from '../../core/model.js';
 import { esc } from '../dom.js';
@@ -114,12 +115,6 @@ function initialDraft(state, route, today) {
   }
   const params = route.params;
   const date = isDateKey(params.date) ? params.date : today;
-  let cityId = null;
-  if (hasParam(params, 'cityId')) {
-    cityId = state.cities.some((city) => city.id === params.cityId) ? params.cityId : null;
-  } else if (state.cities.some((city) => city.id === state.prefs.lastCityId)) {
-    cityId = state.prefs.lastCityId;
-  }
   let payerId = '';
   if (hasParam(params, 'payerId') && state.payers.some((payer) => payer.id === params.payerId)) {
     payerId = params.payerId;
@@ -136,6 +131,22 @@ function initialDraft(state, route, today) {
   } else {
     tripId = findTripForDate(state, date)?.id || null;
   }
+  let cityId = null;
+  let autoCityId = null;
+  let autoBaseCity = '';
+  if (hasParam(params, 'cityId')) {
+    cityId = state.cities.some((city) => city.id === params.cityId) ? params.cityId : null;
+  } else {
+    autoBaseCity = state.cities.some((city) => city.id === state.prefs.lastCityId)
+      ? state.prefs.lastCityId
+      : '';
+    if (tripId) {
+      const trip = state.trips.find((item) => item.id === tripId);
+      autoCityId = trip ? getTripCityIdForDate(state, trip, date) : null;
+      if (autoCityId) cityId = autoCityId;
+    }
+    if (!cityId) cityId = autoBaseCity;
+  }
   return {
     mode,
     entry: null,
@@ -145,6 +156,8 @@ function initialDraft(state, route, today) {
     cityId,
     payerId,
     tripId,
+    autoCityId,
+    autoBaseCity,
     note: '',
   };
 }
@@ -187,7 +200,7 @@ export function renderEntryPage({ state, route, today }) {
     subpageBar(title, {
       backHref,
     }),
-    `<form class="entry-form" data-form="entry" data-mode="${draft.mode}"${isEdit ? ` data-entry-id="${esc(draft.entry.id)}"` : ''} novalidate autocomplete="off">`,
+    `<form class="entry-form" data-form="entry" data-mode="${draft.mode}"${isEdit ? ` data-entry-id="${esc(draft.entry.id)}"` : ''}${draft.autoCityId ? ` data-auto-city-id="${esc(draft.autoCityId)}"` : ''} data-auto-base-city="${esc(draft.autoBaseCity || '')}" novalidate autocomplete="off">`,
     '<section class="amount-panel">',
     `<label class="amount-label" for="entry-amount">${isEdit ? '支出金额' : '这次花了多少'}</label>`,
     '<div class="amount-input-wrap">',
@@ -210,7 +223,7 @@ export function renderEntryPage({ state, route, today }) {
     '<span class="field-error" data-error-for="tripId" hidden></span>',
     '</label>',
     '</div>',
-    '<p class="field-hint">所选日期落在唯一一次行程内时，会自动归入该行程，也可以改回「不归入行程」。</p>',
+    '<p class="field-hint">所选日期落在唯一一次行程内时，会自动归入该行程，并根据行程当天的城市自动填入城市。也可以改回「不归入行程」。</p>',
     '</section>',
     '<fieldset class="form-card field-group category-field">',
     '<legend class="field-label">用途 <span class="required" aria-hidden="true">*</span></legend>',
@@ -232,7 +245,8 @@ export function renderEntryPage({ state, route, today }) {
     '<span class="picker-add-copy">没找到「<strong data-picker-candidate></strong>」？</span>',
     `<button type="button" class="btn btn-small btn-secondary" data-action="picker-add-city">${icon('plus', 'icon', 16)}添加城市</button>`,
     '</div>',
-    `<p class="field-hint">当前城市：<span class="current-city-label" data-city-selected-label>${esc(cityLabel)}</span>。可以搜索，也可以直接添加新城市。</p>`,
+    '<p class="field-hint">当前城市：<span class="current-city-label" data-city-selected-label>' + esc(cityLabel) + '</span>。可以搜索，也可以直接添加新城市。</p>',
+    `<p class="field-hint auto-city-hint" data-auto-city-hint${draft.autoCityId ? '' : ' hidden'}>${draft.autoCityId ? `已按行程匹配：${esc(cityLabel)}。也可以改选其他城市，改选后不会再自动覆盖。` : ''}</p>`,
     '<span class="field-error" data-error-for="cityId" hidden></span>',
     '</div>',
     '</fieldset>',

@@ -18,17 +18,23 @@ import {
   findTripForDate,
   getBudgetStatus,
   getCategoryBudgetStatuses,
+  getCityColor,
   getDefaultTripColorId,
   getEntryById,
   getMonthlyBudgetStatus,
   getOptions,
   getTripById,
+  getTripCityIdForDate,
   getTripColor,
+  getTripColorIdForDate,
+  getTripItinerary,
+  getTripItinerarySummary,
   getTripSummary,
   groupEntries,
   groupEntriesByDate,
   isOptionUsed,
   isTripColorId,
+  normalizeCityRecord,
   setCategoryBudget,
   setMonthlyBudget,
   sortEntriesAsc,
@@ -228,7 +234,7 @@ test('删除流水：只删指定项，不存在时报错', () => {
 test('自定义选项：新增校验、默认图标、重名忽略大小写与首尾空格', () => {
   let state = createInitialState();
   const added = addOption(state, 'city', { name: '  泉州  ' }, { id: 'city_quanzhou' });
-  assert.deepEqual(added.item, { id: 'city_quanzhou', name: '泉州' });
+  assert.deepEqual(added.item, { id: 'city_quanzhou', name: '泉州', colorId: 'terracotta' });
   state = added.state;
   assert.ok(getOptions(state, 'city').some((item) => item.id === 'city_quanzhou'));
   assert.equal(state.cities.length, 17);
@@ -352,7 +358,7 @@ test('行程：新建校验与字段', () => {
   state = added.state;
   assert.deepEqual(added.trip, {
     id: 'trip_sc', name: '川西小环线', startDate: '2026-12-20', endDate: '2026-12-27',
-    budgetCents: 500000, colorId: 'terracotta', cityId: null, createdAt: NOW, updatedAt: NOW,
+    budgetCents: 500000, colorId: 'terracotta', itinerary: [], createdAt: NOW, updatedAt: NOW,
   });
   assert.equal(state.trips.length, 1);
   assert.equal(getTripById(state, 'trip_sc').name, '川西小环线');
@@ -801,4 +807,86 @@ test('旧行程补色：按开始日期、创建时间、原顺序确定分配�
   assert.equal(colored.find((trip) => trip.id === 'trip_c').colorId, 'olive');
   assert.equal(colored.find((trip) => trip.id === 'trip_keep').colorId, 'berry');
   assert.deepEqual(assignLegacyTripColors(legacy), colored, '同一份旧数据总是得到同样颜色');
+});
+
+test('城市颜色：内置固定色、自定义颜色修改、旧城市可复现补色', () => {
+  let state = createInitialState();
+  assert.equal(state.cities.every((city) => isTripColorId(city.colorId)), true);
+  assert.equal(getCityColor(state, 'city_beijing').id, 'terracotta');
+  assert.equal(getCityColor(state, 'city_shanghai').id, 'lake');
+  assert.equal(getCityColor(state, 'city_missing'), null);
+
+  const added = addOption(state, 'city', { name: '泉州', colorId: 'berry' });
+  assert.equal(added.item.colorId, 'berry');
+  assert.equal(getCityColor(added.state, added.item.id).id, 'berry');
+  assert.throws(
+    () => addOption(state, 'city', { name: '坏颜色', colorId: 'neon' }),
+    (error) => error instanceof ValidationError && Boolean(error.errors.colorId),
+  );
+  assert.throws(
+    () => updateOption(state, 'city', 'city_beijing', { name: '北京', colorId: 'neon' }),
+    (error) => error instanceof ValidationError && Boolean(error.errors.colorId),
+  );
+  // 只改城市颜色不丢名称，也不改其他城市或行程。
+  const recolored = updateOption(state, 'city', 'city_shanghai', { name: '上海', colorId: 'berry' });
+  assert.deepEqual(recolored.item, { id: 'city_shanghai', name: '上海', colorId: 'berry' });
+  assert.equal(recolored.state.cities.find((city) => city.id === 'city_beijing').colorId, 'terracotta');
+  // 旧城市没有 colorId 时，内置城市用固定色，自定义城市按自身信息稳定补色。
+  assert.deepEqual(normalizeCityRecord({ id: 'city_beijing', name: '北京' }), { id: 'city_beijing', name: '北京', colorId: 'terracotta' });
+  const legacy = normalizeCityRecord({ id: 'city_unknown', name: '某座城' });
+  assert.equal(isTripColorId(legacy.colorId), true);
+  assert.deepEqual(normalizeCityRecord({ id: 'city_unknown', name: '某座城' }), legacy);
+});
+
+test('逐日行程：城市按天取色、未安排日期取最近城市、连续段与多城市汇总', () => {
+  let state = createInitialState();
+  state = addTrip(state, {
+    name: '沪杭冬日', startDate: '2026-12-20', endDate: '2026-12-23',
+    colorId: 'pine',
+    itinerary: [
+      { date: '2026-12-20', cityId: 'city_hangzhou' },
+      { date: '2026-12-22', cityId: 'city_shanghai' },
+    ],
+  }, { id: 'trip_hz', now: '2026-12-01T00:00:00.000Z' }).state;
+  const trip = getTripById(state, 'trip_hz');
+  assert.deepEqual(getTripItinerary(trip), [
+    { date: '2026-12-20', cityId: 'city_hangzhou' },
+    { date: '2026-12-22', cityId: 'city_shanghai' },
+  ]);
+  // 显式安排的城市决定当天颜色；没安排的日期仍显示旧行程色。
+  assert.equal(getTripColorIdForDate(state, trip, '2026-12-20'), 'pine');
+  assert.equal(getTripColorIdForDate(state, trip, '2026-12-21'), 'pine');
+  assert.equal(getTripColorIdForDate(state, trip, '2026-12-22'), 'lake');
+  // 自动取城市：显式优先，否则取最近一天；等距时取较早一天。
+  assert.equal(getTripCityIdForDate(state, trip, '2026-12-20'), 'city_hangzhou');
+  assert.equal(getTripCityIdForDate(state, trip, '2026-12-21'), 'city_hangzhou');
+  assert.equal(getTripCityIdForDate(state, trip, '2026-12-22'), 'city_shanghai');
+  assert.equal(getTripCityIdForDate(state, trip, '2026-12-23'), 'city_shanghai');
+  assert.equal(getTripCityIdForDate(state, trip, '2026-12-19'), null);
+  assert.deepEqual(getTripItinerarySummary(trip).cityIds, ['city_hangzhou', 'city_shanghai']);
+  assert.deepEqual(getTripItinerarySummary(trip).segments, [
+    { cityId: 'city_hangzhou', startDate: '2026-12-20', endDate: '2026-12-20', days: 1 },
+    { cityId: 'city_shanghai', startDate: '2026-12-22', endDate: '2026-12-22', days: 1 },
+  ]);
+
+  const contiguous = addTrip(state, {
+    name: '连着住', startDate: '2027-01-01', endDate: '2027-01-05',
+    itinerary: [
+      { date: '2027-01-01', cityId: 'city_beijing' },
+      { date: '2027-01-02', cityId: 'city_beijing' },
+      { date: '2027-01-03', cityId: 'city_shanghai' },
+      { date: '2027-01-04', cityId: 'city_shanghai' },
+      { date: '2027-01-05', cityId: 'city_beijing' },
+    ],
+  }).trip;
+  assert.deepEqual(getTripItinerarySummary(contiguous).segments, [
+    { cityId: 'city_beijing', startDate: '2027-01-01', endDate: '2027-01-02', days: 2 },
+    { cityId: 'city_shanghai', startDate: '2027-01-03', endDate: '2027-01-04', days: 2 },
+    { cityId: 'city_beijing', startDate: '2027-01-05', endDate: '2027-01-05', days: 1 },
+  ]);
+  // 改颜色后当天取色立即变化；被行程安排引用的城市仍不能删除。
+  const recolored = updateOption(state, 'city', 'city_hangzhou', { name: '杭州', colorId: 'berry' }).state;
+  assert.equal(getTripColorIdForDate(recolored, recolored.trips[0], '2026-12-20'), 'berry');
+  assert.equal(isOptionUsed(recolored, 'city', 'city_shanghai').tripCount, 1);
+  assert.throws(() => deleteOption(recolored, 'city', 'city_shanghai'));
 });

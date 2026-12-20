@@ -336,22 +336,30 @@ export function getCityTogetherStats(state, options = {}) {
     if (trip.startDate > today) continue;
     const endDate = trip.endDate < today ? trip.endDate : today;
     if (endDate < trip.startDate) continue;
-    const cityId = trip.cityId || null;
-    if (cityId === null) unassignedTripCount += 1;
-    const key = cityId || '__unassigned__';
-    if (!buckets.has(key)) {
-      buckets.set(key, {
-        cityId,
-        name: cityId ? cityMap.get(cityId) || '未知城市' : '未标记城市',
-        isUnassigned: cityId === null,
-        tripCount: 0,
-        intervals: [],
-      });
+    const explicit = new Map((trip.itinerary || []).map((day) => [day.date, day.cityId]));
+    let date = trip.startDate;
+    let hasUnassigned = false;
+    while (date <= endDate) {
+      const assigned = explicit.get(date);
+      const cityId = assigned && cityMap.has(assigned) ? assigned : null;
+      if (cityId === null) hasUnassigned = true;
+      const key = cityId || '__unassigned__';
+      if (!buckets.has(key)) {
+        buckets.set(key, {
+          cityId,
+          name: cityId ? cityMap.get(cityId) || '未知城市' : '未标记城市',
+          isUnassigned: cityId === null,
+          tripIds: new Set(),
+          intervals: [],
+        });
+      }
+      const bucket = buckets.get(key);
+      bucket.tripIds.add(trip.id);
+      bucket.intervals.push({ startDate: date, endDate: date });
+      allIntervals.push({ startDate: date, endDate: date });
+      date = addDaysKey(date, 1);
     }
-    const bucket = buckets.get(key);
-    bucket.tripCount += 1;
-    bucket.intervals.push({ startDate: trip.startDate, endDate });
-    allIntervals.push({ startDate: trip.startDate, endDate });
+    if (hasUnassigned) unassignedTripCount += 1;
   }
 
   const totalDays = countMergedDays(allIntervals);
@@ -362,7 +370,7 @@ export function getCityTogetherStats(state, options = {}) {
         cityId: bucket.cityId,
         name: bucket.name,
         isUnassigned: bucket.isUnassigned,
-        tripCount: bucket.tripCount,
+        tripCount: bucket.tripIds.size,
         days,
         percent: totalDays > 0 ? (days / totalDays) * 100 : 0,
       };

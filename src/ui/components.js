@@ -7,7 +7,11 @@ import {
   getTripStatus,
   shiftMonth,
 } from '../core/dates.js';
-import { getTripSummary } from '../core/model.js';
+import {
+  getCityColor,
+  getTripItinerarySummary,
+  getTripSummary,
+} from '../core/model.js';
 import { buildHash } from './router.js';
 import { esc } from './dom.js';
 import { icon } from './icons.js';
@@ -71,6 +75,19 @@ export function tripCard(state, trip, { today = '' } = {}) {
   const status = getTripStatus(trip, today || undefined);
   const summary = getTripSummary(state, trip);
   const href = buildHash(`/trips/${encodeURIComponent(trip.id)}`);
+  const cityIds = getTripItinerarySummary(trip).cityIds;
+  const shownCities = cityIds.slice(0, 3);
+  const cityChips = shownCities.map((cityId) => {
+    const city = state.cities.find((item) => item.id === cityId);
+    const color = getCityColor(state, cityId);
+    return `<span class="trip-city-chip"><i style="background:${color.value}" aria-hidden="true"></i>${esc(city?.name || '未知城市')}</span>`;
+  }).join('');
+  const moreCities = cityIds.length > shownCities.length
+    ? `<span class="trip-city-chip is-more">+${cityIds.length - shownCities.length}</span>`
+    : '';
+  const cityLine = cityIds.length > 0
+    ? `<div class="trip-card-cities" aria-label="行程城市">${cityChips}${moreCities}</div>`
+    : '';
   return [
     `<a class="trip-card trip-${esc(status)}" href="${esc(href)}">`,
     '<div class="trip-card-top">',
@@ -78,6 +95,7 @@ export function tripCard(state, trip, { today = '' } = {}) {
     `<span class="trip-days">${esc(formatDateCN(trip.startDate, { year: false }))} – ${esc(formatDateCN(trip.endDate, { year: false }))} · ${summary.days} 天</span>`,
     '</div>',
     `<h3 class="trip-name">${esc(trip.name)}</h3>`,
+    cityLine,
     '<div class="trip-numbers">',
     `<div class="trip-total-block"><span class="trip-total-label">已花费</span><strong class="trip-total">${formatYuan(summary.totalCents)}</strong></div>`,
     `<span class="trip-count">${summary.count} 笔</span>`,
@@ -104,6 +122,7 @@ export function entryRow(state, entry, opts = {}) {
   const trip = entry.tripId
     ? state.trips.find((item) => item.id === entry.tripId)?.name || '未知行程'
     : null;
+  const cityColor = entry.cityId ? getCityColor(state, entry.cityId) : null;
   const meta = [];
   if (showDate) meta.push(formatDateCN(entry.date, { weekday: true }));
   meta.push(city);
@@ -120,7 +139,11 @@ export function entryRow(state, entry, opts = {}) {
     entry.note ? `<span class="entry-note">${esc(entry.note)}</span>` : '',
     '</span>',
     '<span class="entry-meta">',
-    meta.map((part) => `<span>${esc(part)}</span>`).join('<span class="meta-dot" aria-hidden="true">·</span>'),
+    meta.map((part) => (
+      part === city
+        ? `<span class="entry-city">${cityColor ? `<i class="entry-city-dot" style="background:${cityColor.value}" aria-hidden="true"></i>` : ''}${esc(part)}</span>`
+        : `<span>${esc(part)}</span>`
+    )).join('<span class="meta-dot" aria-hidden="true">·</span>'),
     outside ? '<span class="entry-flag">行程日期外</span>' : '',
     '</span>',
     '</span>',

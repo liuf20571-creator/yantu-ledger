@@ -121,7 +121,7 @@ test('备份：空文件、坏 JSON、错误格式与版本一律拒绝', () => 
   assert.equal(validateBackup([]).ok, false);
   expectRejected(changed((payload) => { payload.format = 'other-ledger'; }), 'format');
   expectRejected(changed((payload) => { payload.format = 'yantu-ledger'; }), 'format');
-  expectRejected(changed((payload) => { payload.version = 4; }), '不支持的备份版本');
+  expectRejected(changed((payload) => { payload.version = 5; }), '不支持的备份版本');
   expectRejected(changed((payload) => { payload.version = '1'; }), '不支持的备份版本');
   expectRejected(changed((payload) => { delete payload.version; }), '缺少字段「version」');
   expectRejected(changed((payload) => { payload.exportedAt = 'not-a-date'; }), '导出时间');
@@ -254,7 +254,7 @@ test('本机存储解析：首次为空生成初始账本，正常数据完整�
   const raw = serializeState(state);
   const envelope = JSON.parse(raw);
   assert.equal(envelope.format, 'yantu-ledger');
-  assert.equal(envelope.version, 3);
+  assert.equal(envelope.version, 4);
   assert.equal(Object.keys(envelope).length, 3);
   const loaded = loadState(raw);
   assert.equal(loaded.status, 'ok');
@@ -269,7 +269,7 @@ test('本机存储解析：损坏数据保留原文并说明原因，不自动�
     '[]',
     'null',
     JSON.stringify({ format: 'other', version: 1, state: createInitialState() }),
-    JSON.stringify({ format: 'yantu-ledger', version: 4, state: createInitialState() }),
+    JSON.stringify({ format: 'yantu-ledger', version: 5, state: createInitialState() }),
     JSON.stringify({ format: 'yantu-ledger', version: 1, state: { entries: [] } }),
   ];
   for (const raw of rawCases) {
@@ -413,13 +413,13 @@ test('存储错误文案：配额、安全错误、普通异常', () => {
   assert.equal(formatStorageError(null), '未知错误');
 });
 
-test('备份颜色与城市：v3 往返保留，重复颜色合法，缺失或非法被拒绝', () => {
+test('备份颜色与城市：v4 往返保留，重复颜色合法，逐日行程被保留，缺失或非法被拒绝', () => {
   const state = sampleState();
   state.trips.push({ ...state.trips[0], id: 'trip_2', name: '复查', colorId: state.trips[0].colorId });
   const backup = buildBackup(state, EXPORTED);
-  assert.equal(backup.version, 3);
+  assert.equal(backup.version, 4);
   assert.equal(backup.data.trips[0].colorId, 'terracotta');
-  assert.equal(backup.data.trips[0].cityId, null);
+  assert.deepEqual(backup.data.trips[0].itinerary, []);
   const parsed = parseBackup(serializeBackup(state, EXPORTED));
   assert.equal(parsed.ok, true);
   assert.deepEqual(parsed.state.trips.map((trip) => trip.colorId), ['terracotta', 'terracotta']);
@@ -440,12 +440,16 @@ test('备份颜色与城市：v3 往返保留，重复颜色合法，缺失或�
   }
 });
 
-test('备份颜色：v1 旧备份可导入，按日期补色并输出 v3', () => {
+test('备份颜色：v1 旧备份可导入，按日期补色并输出 v4', () => {
   const payload = JSON.parse(serializeBackup(sampleState(), EXPORTED));
   payload.version = 1;
   delete payload.data.story;
-  delete payload.data.trips[0].colorId;
-  delete payload.data.trips[0].cityId;
+  for (const trip of payload.data.trips) {
+    delete trip.colorId;
+    delete trip.cityId;
+    delete trip.itinerary;
+  }
+  for (const city of payload.data.cities) delete city.colorId;
   // 再造两段没有颜色的旧行程，验证按开始日期而不是数组顺序分配。
   payload.data.trips.push(
     { id: 'trip_late', name: '后来', startDate: '2026-12-25', endDate: '2026-12-26', budgetCents: null, createdAt: NOW, updatedAt: NOW },
@@ -456,41 +460,63 @@ test('备份颜色：v1 旧备份可导入，按日期补色并输出 v3', () =>
   assert.equal(parsed.state.trips.find((trip) => trip.id === 'trip_early').colorId, 'terracotta');
   assert.equal(parsed.state.trips.find((trip) => trip.id === 'trip_1').colorId, 'amber');
   assert.equal(parsed.state.trips.find((trip) => trip.id === 'trip_late').colorId, 'olive');
-  assert.equal(buildBackup(parsed.state).version, 3);
+  assert.equal(buildBackup(parsed.state).version, 4);
   assert.ok(buildBackup(parsed.state).data.trips.every((trip) => typeof trip.colorId === 'string'));
-  assert.ok(buildBackup(parsed.state).data.trips.every((trip) => trip.cityId === null));
+  assert.ok(buildBackup(parsed.state).data.trips.every((trip) => Array.isArray(trip.itinerary) && trip.itinerary.length === 0));
+  assert.ok(parsed.state.cities.every((city) => typeof city.colorId === 'string'));
   assert.deepEqual(parsed.state.story, { togetherSince: null, anniversaries: [] });
   // v1 里不应出现 colorId 字段（旧格式没有这个字段）
   payload.data.trips[0].colorId = 'terracotta';
   expectRejected(validateBackup(payload), '无法识别的字段');
 });
 
-test('本机存储颜色：v1 旧信封读取后补色，v2 旧信封迁移，v3 坏色保留原文并拒绝', () => {
+test('本机存储颜色：v1、v2 旧信封迁移，v3 转逐日行程，v4 坏色保留原文并拒绝', () => {
   const legacy = JSON.parse(serializeState(sampleState()));
   legacy.version = 1;
   delete legacy.state.trips[0].colorId;
   delete legacy.state.trips[0].cityId;
+  delete legacy.state.trips[0].itinerary;
   delete legacy.state.story;
+  for (const city of legacy.state.cities) delete city.colorId;
   const legacyRaw = JSON.stringify(legacy);
   const loaded = loadState(legacyRaw);
   assert.equal(loaded.status, 'ok');
   assert.equal(loaded.state.trips[0].colorId, 'terracotta');
-  assert.equal(loaded.state.trips[0].cityId, null);
+  assert.deepEqual(loaded.state.trips[0].itinerary, []);
+  assert.equal(loaded.state.trips[0].cityId, undefined);
   assert.deepEqual(loaded.state.story, { togetherSince: null, anniversaries: [] });
   assert.equal(loaded.raw, legacyRaw);
-  assert.equal(JSON.parse(serializeState(loaded.state)).version, 3);
+  assert.equal(JSON.parse(serializeState(loaded.state)).version, 4);
   assert.equal(JSON.parse(serializeState(loaded.state)).state.trips[0].colorId, 'terracotta');
+  assert.ok(loaded.state.cities.every((city) => typeof city.colorId === 'string'));
 
   // v2 的信封没有 story/cityId，读取后自动迁移，保留原颜色。
   const v2 = JSON.parse(serializeState(sampleState()));
   v2.version = 2;
   delete v2.state.story;
-  delete v2.state.trips[0].cityId;
+  delete v2.state.trips[0].itinerary;
+  for (const city of v2.state.cities) delete city.colorId;
   const loadedV2 = loadState(JSON.stringify(v2));
   assert.equal(loadedV2.status, 'ok');
   assert.equal(loadedV2.state.trips[0].colorId, 'terracotta');
-  assert.equal(loadedV2.state.trips[0].cityId, null);
+  assert.equal(loadedV2.state.trips[0].cityId, undefined);
+  assert.deepEqual(loadedV2.state.trips[0].itinerary, []);
   assert.deepEqual(loadedV2.state.story, { togetherSince: null, anniversaries: [] });
+
+  // v3 的单一相聚城市会展开为逐日安排，颜色和原城市都不丢失。
+  const v3 = JSON.parse(serializeState(sampleState()));
+  v3.version = 3;
+  delete v3.state.trips[0].itinerary;
+  for (const city of v3.state.cities) delete city.colorId;
+  v3.state.trips[0].cityId = 'city_shanghai';
+  const loadedV3 = loadState(JSON.stringify(v3));
+  assert.equal(loadedV3.status, 'ok', JSON.stringify(loadedV3.errors));
+  assert.deepEqual(loadedV3.state.trips[0].itinerary, [
+    { date: '2026-12-18', cityId: 'city_shanghai' },
+    { date: '2026-12-19', cityId: 'city_shanghai' },
+    { date: '2026-12-20', cityId: 'city_shanghai' },
+  ]);
+  assert.equal(loadedV3.state.trips[0].colorId, 'terracotta');
 
   const bad = JSON.parse(serializeState(sampleState()));
   delete bad.state.trips[0].colorId;

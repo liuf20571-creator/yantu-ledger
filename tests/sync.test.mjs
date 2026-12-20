@@ -9,6 +9,7 @@ import {
   setCategoryBudget,
   setMonthlyBudget,
   updateEntry,
+  updateOption,
   updateTrip,
   ValidationError,
 } from '../src/core/model.js';
@@ -28,6 +29,7 @@ import {
   nextSyncClock,
   normalizeStateForSync,
   projectSyncState,
+  upgradeSyncDoc,
 } from '../src/core/sync.js';
 import {
   INVITE_PREFIX,
@@ -47,7 +49,7 @@ function baseState() {
   let state = createInitialState();
   state = {
     ...state,
-    cities: [...state.cities, { id: 'city_test', name: '测试城' }],
+    cities: [...state.cities, { id: 'city_test', name: '测试城', colorId: 'plum' }],
     payers: [...state.payers, { id: 'payer_ta', name: 'TA' }],
   };
   state = addTrip(state, {
@@ -136,6 +138,61 @@ test('同步文档：新增、修改、删除都会带新时钟，未变时 chan
   assert.equal(doc.scalars['budget.monthlyCents'].v, 120000);
   assert.equal(doc.scalars['budget.category.cat_food'].v, null);
   assert.deepEqual(projectSyncState(doc), next);
+});
+
+test('同步文档 v2：旧 v1 逐日城市无损升级，改城市色与改行程分开合并，同行程冲突整条取新', () => {
+  const base = baseState();
+  const baseDoc = docFor(base, 1000);
+  assert.equal(baseDoc.v, 2);
+  const baseTrip = baseDoc.collections.trips.records.find((item) => item.id === 'trip_a').v;
+  assert.deepEqual(baseTrip.itinerary.map((day) => day.cityId), ['city_test', 'city_test', 'city_test']);
+  const cityRecord = baseDoc.collections.cities.records.find((item) => item.id === 'city_test');
+  assert.equal(cityRecord.v.colorId, 'plum');
+
+  // 上一版客户端上传的 v1：城市没有颜色、行程只有单个 cityId。
+  const legacy = structuredClone(baseDoc);
+  legacy.v = 1;
+  for (const record of legacy.collections.cities.records) delete record.v.colorId;
+  for (const record of legacy.collections.trips.records) {
+    record.v.cityId = 'city_test';
+    delete record.v.itinerary;
+  }
+  const upgraded = upgradeSyncDoc(legacy);
+  assert.equal(upgraded.v, 2);
+  assert.deepEqual(
+    upgraded.collections.trips.records.find((item) => item.id === 'trip_a').v.itinerary,
+    [
+      { date: '2026-12-01', cityId: 'city_test' },
+      { date: '2026-12-02', cityId: 'city_test' },
+      { date: '2026-12-03', cityId: 'city_test' },
+    ],
+  );
+  assert.equal(isSyncClock(upgraded.collections.trips.records.find((item) => item.id === 'trip_a').c), true);
+  assert.ok(upgraded.collections.cities.records.every((item) => typeof item.v.colorId === 'string'));
+  // 升级旧文档不改原输入，也不留下单城市字段。
+  assert.equal(legacy.v, 1);
+  assert.equal(Object.prototype.hasOwnProperty.call(
+    upgraded.collections.trips.records.find((item) => item.id === 'trip_a').v, 'cityId'), false);
+
+  // A、B 同时改同一段行程的不同天：行程是整条记录，后写的 B 整条胜出，
+  // 不把两次编辑拼成一份谁都没写过的行程（字段级合并会绕过整条行程校验）。
+  const day2 = base.trips[0].itinerary.map((day) => day.date === '2026-12-02' ? { ...day, cityId: 'city_beijing' } : day);
+  const day3 = base.trips[0].itinerary.map((day) => day.date === '2026-12-03' ? { ...day, cityId: 'city_shanghai' } : day);
+  const a = updateTrip(base, 'trip_a', { ...base.trips[0], itinerary: day2 }, { now: '2026-12-04T00:00:00.000Z' }).state;
+  const b = updateTrip(base, 'trip_a', { ...base.trips[0], itinerary: day3 }, { now: '2026-12-04T00:01:00.000Z' }).state;
+  const aDoc = diffStateToSyncDoc(baseDoc, a, { nowMs: 5000, clientId: CID_A }).doc;
+  const bDoc = diffStateToSyncDoc(baseDoc, b, { nowMs: 6000, clientId: CID_B }).doc;
+  const merged = mergeSyncDocs(aDoc, bDoc);
+  const mergedTrip = merged.collections.trips.records.find((item) => item.id === 'trip_a').v;
+  assert.deepEqual(mergedTrip.itinerary, day3);
+
+  // 城市颜色是另一条记录，与同一段行程的编辑并发时互不覆盖。
+  const recolored = updateOption(base, 'city', 'city_test', { name: '测试城', colorId: 'berry' }).state;
+  const colorDoc = diffStateToSyncDoc(baseDoc, recolored, { nowMs: 7000, clientId: CID_A }).doc;
+  assert.equal(colorDoc.collections.cities.records.find((item) => item.id === 'city_test').v.colorId, 'berry');
+  const allMerged = mergeSyncDocs(merged, colorDoc);
+  assert.equal(allMerged.collections.cities.records.find((item) => item.id === 'city_test').v.colorId, 'berry');
+  assert.deepEqual(projectSyncState(allMerged).trips[0].itinerary, mergedTrip.itinerary);
 });
 
 test('同步合并：两端各自修改不同记录和不同预算字段都保留', () => {
@@ -229,14 +286,18 @@ test('合并后引用修复：被另一端删除或缺失的用途、付款人�
     entries: state.entries.map((item) => item.id === 'entry_b'
       ? { ...item, payerId: 'payer_missing', cityId: 'city_missing', tripId: 'trip_missing' }
       : item),
-    trips: state.trips.map((item) => ({ ...item, cityId: 'city_missing' })),
+    trips: state.trips.map((item) => ({
+      ...item,
+      itinerary: (item.itinerary || []).map((day) => ({ ...day, cityId: 'city_missing' })),
+    })),
   };
   const fixed = normalizeStateForSync(broken);
   const entryB = fixed.entries.find((item) => item.id === 'entry_b');
   assert.equal(entryB.payerId, 'payer_me');
   assert.equal(entryB.cityId, null);
   assert.equal(entryB.tripId, null);
-  assert.equal(fixed.trips[0].cityId, null);
+  assert.deepEqual(fixed.trips[0].itinerary, []);
+  assert.equal(Object.prototype.hasOwnProperty.call(fixed.trips[0], 'cityId'), false);
 
   const noCollections = normalizeStateForSync({ ...broken, categories: [], payers: [] });
   assert.ok(noCollections.categories.length > 0);
@@ -249,8 +310,8 @@ test('合并后引用修复：被另一端删除或缺失的用途、付款人�
 test('同步文档校验：拒绝坏版本、重复 id、时钟格式错误与记录/墓碑并存', () => {
   const state = baseState();
   const doc = docFor(state);
-  assert.equal(validateStateData(state, { version: 3 }).errors.length, 0);
-  const badVersion = { ...doc, v: 2 };
+  assert.equal(validateStateData(state, { version: 4 }).errors.length, 0);
+  const badVersion = { ...doc, v: 3 };
   assert.throws(() => mergeSyncDocs(badVersion, doc), /同步文档格式不正确/);
   const duplicate = structuredClone(doc);
   duplicate.collections.entries.records.push(structuredClone(duplicate.collections.entries.records[0]));

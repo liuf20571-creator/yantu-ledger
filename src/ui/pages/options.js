@@ -1,4 +1,10 @@
-import { isOptionUsed, OPTION_META } from '../../core/model.js';
+import {
+  getCityColor,
+  getDefaultNewCityColorId,
+  isOptionUsed,
+  OPTION_META,
+  TRIP_COLORS,
+} from '../../core/model.js';
 import { buildHash } from '../router.js';
 import { esc } from '../dom.js';
 import { icon } from '../icons.js';
@@ -19,7 +25,7 @@ const TYPES = [
     plural: '城市',
     icon: 'pin',
     placeholder: '新的城市名称，如：苏州',
-    hint: '记账时可以搜索或临时新增城市；这里可以重命名、删除暂时不用的城市。',
+    hint: '记账时可以搜索或临时新增城市；这里可以重命名城市、选择城市颜色，或删除暂时不用的城市。',
   },
   {
     key: 'payer',
@@ -40,12 +46,38 @@ function usageText(state, kind, item) {
     if (usage.inBudget) parts.push('已设预算');
     return parts.join(' · ');
   }
+  if (kind === 'city') {
+    const parts = [];
+    if (usage.entryCount > 0) parts.push(`${usage.entryCount} 笔流水`);
+    if (usage.tripCount > 0) parts.push(`${usage.tripCount} 段行程`);
+    return parts.length ? parts.join(' · ') : '暂未使用';
+  }
   return usage.entryCount > 0 ? `${usage.entryCount} 笔流水` : '暂未使用';
+}
+
+function cityColorField(state, selectedId, legend = '城市颜色') {
+  const fallback = getDefaultNewCityColorId(state);
+  const chosen = TRIP_COLORS.some((color) => color.id === selectedId) ? selectedId : fallback;
+  const options = TRIP_COLORS.map((color) => [
+    `<label class="trip-color-option trip-tone-${color.id}">`,
+    `<input class="trip-color-input" type="radio" name="colorId" value="${color.id}"${color.id === chosen ? ' checked' : ''}>`,
+    '<span class="trip-color-swatch" aria-hidden="true"></span>',
+    `<span class="trip-color-name">${esc(color.name)}</span>`,
+    '</label>',
+  ].join('')).join('');
+  return [
+    '<fieldset class="trip-color-field option-city-color">',
+    `<legend class="field-label">${esc(legend)}</legend>`,
+    `<div class="trip-color-options">${options}</div>`,
+    '<p class="field-hint">城市颜色会用于日历、城市统计、行程和流水里的城市标记。</p>',
+    '</fieldset>',
+  ].join('');
 }
 
 function editForm(state, kind, item) {
   const meta = OPTION_META[kind];
   const cleanHref = buildHash('/options', { type: kind });
+  const cityColor = kind === 'city' ? getCityColor(state, item.id) : null;
   return [
     `<form class="option-edit-form" data-form="option-edit" data-kind="${esc(kind)}" data-option-id="${esc(item.id)}" novalidate autocomplete="off" data-dirty-form>`,
     '<input type="hidden" name="id" value="' + esc(item.id) + '">',
@@ -61,6 +93,7 @@ function editForm(state, kind, item) {
     `<input class="input" type="text" name="name" maxlength="20" value="${esc(item.name)}" required autocomplete="off">`,
     '</label>',
     '</div>',
+    cityColor ? cityColorField(state, cityColor.id) : '',
     '<span class="field-error" data-error-for="name" hidden></span>',
     '<span class="field-error" data-error-for="emoji" hidden></span>',
     '<div class="option-edit-actions">',
@@ -96,11 +129,12 @@ export function renderOptions({ state, params }) {
     : items.map((item) => {
         if (item.id === editingId) return editForm(state, typeParam, item);
         const editHref = buildHash('/options', { type: typeParam, edit: item.id });
+        const cityColor = typeParam === 'city' ? getCityColor(state, item.id) : null;
         return [
           `<div class="option-row" data-option-id="${esc(item.id)}">`,
           meta.hasEmoji
             ? `<span class="option-emoji" aria-hidden="true">${esc(item.emoji)}</span>`
-            : `<span class="option-icon" aria-hidden="true">${icon(type.icon, 'icon', 20)}</span>`,
+            : `<span class="option-icon${cityColor ? ' option-city-icon' : ''}" aria-hidden="true"${cityColor ? ` style="background:${cityColor.soft};color:${cityColor.value}"` : ''}>${icon(type.icon, 'icon', 20)}</span>`,
           '<span class="option-copy">',
           `<span class="option-name">${esc(item.name)}</span>`,
           `<span class="option-meta">${esc(usageText(state, typeParam, item))}</span>`,
@@ -133,6 +167,7 @@ export function renderOptions({ state, params }) {
     `<button class="btn btn-primary option-add-btn" type="submit">${icon('plus', 'icon', 19)}添加</button>`,
     '</div>',
     '<span class="field-error" data-error-for="name" hidden></span>',
+    typeParam === 'city' ? cityColorField(state, getDefaultNewCityColorId(state), '新城市的颜色') : '',
     '<span class="field-error" data-error-for="emoji" hidden></span>',
     `<p class="field-hint">${esc(type.hint)}</p>`,
     '</form>',

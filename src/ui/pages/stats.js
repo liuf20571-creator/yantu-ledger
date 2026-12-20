@@ -13,6 +13,7 @@ import {
   monthCalendar,
 } from '../../core/dates.js';
 import {
+  getCityColor,
   getEntriesForMonth,
   groupEntries,
   sumCents,
@@ -45,10 +46,12 @@ function renderBreakdown(state, month, dim, totalCents) {
     const percent = Math.min(100, Math.max(0, Number(group.percent) || 0));
     const href = buildHash('/ledger', { month, [config.filterKey]: group.key });
     const emoji = dim === 'category' && group.emoji ? `<span class="breakdown-emoji" aria-hidden="true">${esc(group.emoji)}</span>` : '';
+    const cityColor = dim === 'city' ? getCityColor(state, group.id) : null;
+    const cityDot = cityColor ? `<span class="breakdown-city-dot" style="background:${cityColor.value}" aria-hidden="true"></span>` : '';
     return [
-      `<a class="breakdown-row tone-${index % 6}" href="${esc(href)}">`,
+      `<a class="breakdown-row ${cityColor ? `trip-tone-${cityColor.id}` : `tone-${index % 6}`}" href="${esc(href)}">`,
       '<span class="breakdown-head">',
-      `<span class="breakdown-label">${emoji}${esc(group.label)}</span>`,
+      `<span class="breakdown-label">${emoji}${cityDot}${esc(group.label)}</span>`,
       `<span class="breakdown-amount">${formatYuan(group.totalCents)}</span>`,
       '</span>',
       `<span class="breakdown-track" aria-hidden="true"><span class="breakdown-fill" style="width:${percent.toFixed(2)}%"></span></span>`,

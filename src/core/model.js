@@ -6,7 +6,7 @@
  */
 
 import { MAX_CENTS } from './money.js';
-import { isDateKey, diffDaysInclusive, getTripStatus } from './dates.js';
+import { addDaysKey, isDateKey, diffDaysInclusive, getTripStatus } from './dates.js';
 import { ValidationError } from './errors.js';
 import { createDefaultStory } from './story.js';
 
@@ -83,6 +83,57 @@ export function assignLegacyTripColors(trips) {
   );
 }
 
+/** 内置城市的固定主题色。颜色只是辅助，界面上始终同时显示城市名称。 */
+export const DEFAULT_CITY_COLOR_IDS = Object.freeze({
+  city_beijing: 'terracotta', city_xian: 'terracotta',
+  city_chongqing: 'amber', city_wuhan: 'amber',
+  city_chengdu: 'olive', city_changsha: 'olive',
+  city_hangzhou: 'pine', city_dali: 'pine',
+  city_shanghai: 'lake', city_xiamen: 'lake',
+  city_shenzhen: 'indigo', city_qingdao: 'indigo',
+  city_nanjing: 'plum', city_lijiang: 'plum',
+  city_guangzhou: 'berry', city_sanya: 'berry',
+});
+
+function cityNameColorId(id, name) {
+  const text = `${id || ''}|${name || ''}`;
+  let hash = 0;
+  for (const char of text) hash = (hash * 31 + char.codePointAt(0)) >>> 0;
+  return TRIP_COLORS[hash % TRIP_COLORS.length].id;
+}
+
+export function normalizeCityRecord(city) {
+  const colorId = isTripColorId(city?.colorId)
+    ? city.colorId
+    : DEFAULT_CITY_COLOR_IDS[city?.id] || cityNameColorId(city?.id, city?.name);
+  return { id: city.id, name: city.name, colorId };
+}
+
+/** 新添加的城市：优先用输入的颜色，否则选当前使用最少的色（便于区分）。 */
+export function getDefaultNewCityColorId(state) {
+  const counts = new Map(TRIP_COLORS.map((color) => [color.id, 0]));
+  for (const city of state?.cities || []) {
+    const colorId = normalizeCityRecord(city).colorId;
+    if (counts.has(colorId)) counts.set(colorId, counts.get(colorId) + 1);
+  }
+  let picked = TRIP_COLORS[0].id;
+  let fewest = Infinity;
+  for (const color of TRIP_COLORS) {
+    if (counts.get(color.id) < fewest) {
+      fewest = counts.get(color.id);
+      picked = color.id;
+    }
+  }
+  return picked;
+}
+
+export function getCityColor(state, cityId) {
+  const city = state?.cities?.find((item) => item.id === cityId);
+  if (!city) return null;
+  const colorId = normalizeCityRecord(city).colorId;
+  return TRIP_COLORS.find((color) => color.id === colorId) || null;
+}
+
 export const DEFAULT_CATEGORIES = [
   { id: 'cat_food', name: '美食', emoji: '🍜' },
   { id: 'cat_shopping', name: '购物', emoji: '🛍️' },
@@ -97,22 +148,22 @@ export const DEFAULT_CATEGORIES = [
 ];
 
 export const DEFAULT_CITIES = [
-  { id: 'city_beijing', name: '北京' },
-  { id: 'city_shanghai', name: '上海' },
-  { id: 'city_guangzhou', name: '广州' },
-  { id: 'city_shenzhen', name: '深圳' },
-  { id: 'city_chengdu', name: '成都' },
-  { id: 'city_hangzhou', name: '杭州' },
-  { id: 'city_xian', name: '西安' },
-  { id: 'city_chongqing', name: '重庆' },
-  { id: 'city_nanjing', name: '南京' },
-  { id: 'city_wuhan', name: '武汉' },
-  { id: 'city_changsha', name: '长沙' },
-  { id: 'city_xiamen', name: '厦门' },
-  { id: 'city_qingdao', name: '青岛' },
-  { id: 'city_sanya', name: '三亚' },
-  { id: 'city_dali', name: '大理' },
-  { id: 'city_lijiang', name: '丽江' },
+  { id: 'city_beijing', name: '北京', colorId: 'terracotta' },
+  { id: 'city_shanghai', name: '上海', colorId: 'lake' },
+  { id: 'city_guangzhou', name: '广州', colorId: 'berry' },
+  { id: 'city_shenzhen', name: '深圳', colorId: 'indigo' },
+  { id: 'city_chengdu', name: '成都', colorId: 'olive' },
+  { id: 'city_hangzhou', name: '杭州', colorId: 'pine' },
+  { id: 'city_xian', name: '西安', colorId: 'terracotta' },
+  { id: 'city_chongqing', name: '重庆', colorId: 'amber' },
+  { id: 'city_nanjing', name: '南京', colorId: 'plum' },
+  { id: 'city_wuhan', name: '武汉', colorId: 'amber' },
+  { id: 'city_changsha', name: '长沙', colorId: 'olive' },
+  { id: 'city_xiamen', name: '厦门', colorId: 'lake' },
+  { id: 'city_qingdao', name: '青岛', colorId: 'indigo' },
+  { id: 'city_sanya', name: '三亚', colorId: 'berry' },
+  { id: 'city_dali', name: '大理', colorId: 'pine' },
+  { id: 'city_lijiang', name: '丽江', colorId: 'plum' },
 ];
 
 export const DEFAULT_PAYERS = [
@@ -149,7 +200,7 @@ export function createInitialState() {
     entries: [],
     trips: [],
     categories: DEFAULT_CATEGORIES.map((item) => ({ ...item })),
-    cities: DEFAULT_CITIES.map((item) => ({ ...item })),
+    cities: DEFAULT_CITIES.map((item) => normalizeCityRecord(item)),
     payers: DEFAULT_PAYERS.map((item) => ({ ...item })),
     budgets: { monthlyCents: null, byCategoryCents: {} },
     prefs: { lastCityId: null, lastPayerId: DEFAULT_PAYER_ID },
@@ -297,10 +348,22 @@ export function validateOption(state, kind, input, editingId = null) {
     emoji = normalizedName(input?.emoji) || '🏷️';
     if (emoji.length > 16) errors.emoji = '图标内容过长';
   }
+  let colorId;
+  if (kind === 'city') {
+    if (input?.colorId !== undefined && input.colorId !== null && input.colorId !== '') {
+      colorId = input.colorId;
+    } else if (editingId) {
+      const existing = getOptions(state, kind).find((item) => item.id === editingId);
+      colorId = existing ? normalizeCityRecord(existing).colorId : getDefaultNewCityColorId(state);
+    } else {
+      colorId = getDefaultNewCityColorId(state);
+    }
+    if (!isTripColorId(colorId)) errors.colorId = '请选择一种城市颜色';
+  }
   if (Object.keys(errors).length > 0) return { errors, value: null };
   return {
     errors: {},
-    value: meta.hasEmoji ? { name, emoji } : { name },
+    value: meta.hasEmoji ? { name, emoji } : kind === 'city' ? { name, colorId } : { name },
   };
 }
 
@@ -341,7 +404,10 @@ export function isOptionUsed(state, kind, id) {
   const entryCount = state.entries.filter((entry) => entry[field] === id).length;
   const inBudget =
     kind === 'category' && Object.prototype.hasOwnProperty.call(state.budgets.byCategoryCents, id);
-  const tripCount = kind === 'city' ? state.trips.filter((trip) => trip.cityId === id).length : 0;
+  const tripCount =
+    kind === 'city'
+      ? state.trips.filter((trip) => (trip.itinerary || []).some((day) => day.cityId === id)).length
+      : 0;
   return { used: entryCount > 0 || inBudget || tripCount > 0, entryCount, inBudget, tripCount };
 }
 
@@ -415,15 +481,64 @@ export function validateTrip(state, input, options = {}) {
   else colorId = getDefaultTripColorId(state);
   if (!isTripColorId(colorId)) errors.colorId = '请选择一种日历颜色';
 
-  let cityId;
-  if (input?.cityId !== undefined) cityId = input.cityId || null;
-  else cityId = editingId ? existing?.cityId ?? null : null;
-  if (cityId !== null && !state.cities.some((city) => city.id === cityId)) {
-    errors.cityId = '选择的相聚城市已不存在';
+  const validCityIds = new Set(state.cities.map((city) => city.id));
+  const has = (key) => input && Object.prototype.hasOwnProperty.call(input, key);
+  const rangeOk = isDateKey(startDate) && isDateKey(endDate) && endDate >= startDate;
+  const byDate = new Map();
+  const addDay = (date, cityId) => {
+    if (byDate.has(date)) {
+      errors.itinerary = '同一天只能安排一个城市';
+      return;
+    }
+    byDate.set(date, { date, cityId });
+  };
+  const addLegacyCity = (cityId) => {
+    if (cityId !== null && cityId !== '' && !validCityIds.has(cityId)) {
+      errors.cityId = '选择的相聚城市已不存在';
+      return;
+    }
+    if (!rangeOk || !cityId) return;
+    let date = startDate;
+    while (date <= endDate) {
+      byDate.set(date, { date, cityId });
+      date = addDaysKey(date, 1);
+    }
+  };
+  if (has('cityId')) {
+    addLegacyCity(input.cityId || null);
+  } else if (has('itinerary')) {
+    if (!Array.isArray(input.itinerary)) {
+      errors.itinerary = '行程城市安排格式不正确';
+    } else {
+      for (const item of input.itinerary) {
+        if (!item || !isDateKey(item.date) || !validCityIds.has(item.cityId)) {
+          errors.itinerary = '行程城市安排中有无效的日期或城市';
+          continue;
+        }
+        if (rangeOk && (item.date < startDate || item.date > endDate)) {
+          errors.itinerary = '城市安排的日期必须在行程开始和结束日期之间';
+          continue;
+        }
+        addDay(item.date, item.cityId);
+      }
+    }
+  } else if (editingId) {
+    const previous = Array.isArray(existing?.itinerary)
+      ? existing.itinerary
+      : existing?.cityId
+        ? []
+        : [];
+    for (const item of previous) {
+      if (rangeOk && item.date >= startDate && item.date <= endDate && validCityIds.has(item.cityId)) {
+        byDate.set(item.date, { date: item.date, cityId: item.cityId });
+      }
+    }
+    if (!Array.isArray(existing?.itinerary) && existing?.cityId) addLegacyCity(existing.cityId);
   }
+  const itinerary = [...byDate.values()].sort((a, b) => a.date.localeCompare(b.date));
 
   if (Object.keys(errors).length > 0) return { errors, value: null };
-  return { errors: {}, value: { name, startDate, endDate, budgetCents, colorId, cityId } };
+  return { errors: {}, value: { name, startDate, endDate, budgetCents, colorId, itinerary } };
 }
 
 export function addTrip(state, input, options = {}) {
@@ -477,6 +592,66 @@ export function findTripForDate(state, dateKey) {
     (trip) => dateKey >= trip.startDate && dateKey <= trip.endDate,
   );
   return matches.length === 1 ? matches[0] : null;
+}
+
+/** 行程里显式安排的城市安排（按日期升序，只保留在行程日期内的合法项）。 */
+export function getTripItinerary(trip) {
+  if (!trip) return [];
+  if (!Array.isArray(trip.itinerary)) return [];
+  return trip.itinerary
+    .filter((day) => day && isDateKey(day.date) && day.cityId)
+    .filter((day) => day.date >= trip.startDate && day.date <= trip.endDate)
+    .slice()
+    .sort((a, b) => a.date.localeCompare(b.date));
+}
+
+/** 某个日期对应的行程城市；未安排的日期回退到行程内最近一天，尽量免去再选。 */
+export function getTripCityIdForDate(state, trip, dateKey) {
+  if (!trip || !isDateKey(dateKey) || dateKey < trip.startDate || dateKey > trip.endDate) return null;
+  const valid = new Set((state?.cities || []).map((city) => city.id));
+  const days = (trip.itinerary || []).filter(
+    (day) => day.cityId && valid.has(day.cityId) && day.date >= trip.startDate && day.date <= trip.endDate,
+  );
+  const exact = days.find((day) => day.date === dateKey);
+  if (exact) return exact.cityId;
+  if (days.length === 0) return null;
+  const target = diffDaysInclusive(trip.startDate, dateKey);
+  let best = null;
+  let bestDistance = Infinity;
+  for (const day of days) {
+    const distance = Math.abs(diffDaysInclusive(trip.startDate, day.date) - target);
+    if (distance < bestDistance || (distance === bestDistance && day.date < (best?.date || ''))) {
+      best = day;
+      bestDistance = distance;
+    }
+  }
+  return best?.cityId || null;
+}
+
+/** 某天在日历上的颜色：优先用当天安排城市的固定色，未安排才沿用旧行程色。 */
+export function getTripColorIdForDate(state, trip, dateKey) {
+  const explicit = (trip?.itinerary || []).find((day) => day.date === dateKey && day.cityId);
+  const city = explicit ? state?.cities?.find((item) => item.id === explicit.cityId) : null;
+  return city ? normalizeCityRecord(city).colorId : trip?.colorId || null;
+}
+
+/** 一个行程涉及的城市（按首次出现排序）与连续停留段。 */
+export function getTripItinerarySummary(trip) {
+  const days = getTripItinerary(trip);
+  const cityIds = [];
+  for (const day of days) if (!cityIds.includes(day.cityId)) cityIds.push(day.cityId);
+  const segments = [];
+  for (const day of days) {
+    const last = segments[segments.length - 1];
+    const previousDate = last ? addDaysKey(last.endDate, 1) : null;
+    if (last && last.cityId === day.cityId && previousDate === day.date) {
+      last.endDate = day.date;
+      last.days += 1;
+    } else {
+      segments.push({ cityId: day.cityId, startDate: day.date, endDate: day.date, days: 1 });
+    }
+  }
+  return { days, cityIds, segments };
 }
 
 /** 进行中 → 即将开始 → 已结束；同组内按日期排得更有用。 */

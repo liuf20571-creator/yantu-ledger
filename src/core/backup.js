@@ -5,7 +5,7 @@
  */
 
 import { MAX_CENTS } from './money.js';
-import { isDateKey } from './dates.js';
+import { addDaysKey, isDateKey } from './dates.js';
 import { MAX_ANNIVERSARIES, MAX_ANNIVERSARY_TITLE_LENGTH } from './story.js';
 import {
   DEFAULT_PAYER_ID,
@@ -15,11 +15,12 @@ import {
   OPTION_META,
   assignLegacyTripColors,
   isTripColorId,
+  normalizeCityRecord,
 } from './model.js';
 
 export const BACKUP_FORMAT = 'yantu-ledger-backup';
-export const BACKUP_VERSION = 3;
-export const SUPPORTED_BACKUP_VERSIONS = [1, 2, 3];
+export const BACKUP_VERSION = 4;
+export const SUPPORTED_BACKUP_VERSIONS = [1, 2, 3, 4];
 
 const DATA_KEYS = ['entries', 'trips', 'categories', 'cities', 'payers', 'budgets', 'prefs'];
 const DATA_KEYS_V3 = [...DATA_KEYS, 'story'];
@@ -40,6 +41,8 @@ const ENTRY_KEYS = [
 const TRIP_KEYS = ['id', 'name', 'startDate', 'endDate', 'budgetCents', 'createdAt', 'updatedAt'];
 const TRIP_KEYS_V2 = [...TRIP_KEYS, 'colorId'];
 const TRIP_KEYS_V3 = [...TRIP_KEYS_V2, 'cityId'];
+const TRIP_KEYS_V4 = [...TRIP_KEYS_V2, 'itinerary'];
+const ITINERARY_KEYS = ['date', 'cityId'];
 
 function isPlainObject(value) {
   return Object.prototype.toString.call(value) === '[object Object]';
@@ -75,14 +78,19 @@ function checkObject(value, allowedKeys, label, errors) {
   return true;
 }
 
-function validateOptionList(value, kind, label, errors) {
+function validateOptionList(value, kind, label, errors, version = BACKUP_VERSION) {
   if (!Array.isArray(value)) {
     errors.push(`${label} 应该是一个列表`);
     return [];
   }
   const meta = OPTION_META[kind];
-  const allowedKeys = meta.hasEmoji ? ['id', 'name', 'emoji'] : ['id', 'name'];
-  const list = [];
+  const isCityColor = kind === 'city' && version >= 4;
+  const allowedKeys = meta.hasEmoji
+    ? ['id', 'name', 'emoji']
+    : isCityColor
+      ? ['id', 'name', 'colorId']
+      : ['id', 'name'];
+  let list = [];
   const ids = new Set();
   const names = new Set();
   value.forEach((item, index) => {
@@ -119,8 +127,17 @@ function validateOptionList(value, kind, label, errors) {
         ok = false;
       }
     }
-    if (ok) list.push(meta.hasEmoji ? { id: item.id, name: item.name, emoji: item.emoji } : { id: item.id, name: item.name });
+    if (isCityColor && !isTripColorId(item.colorId)) {
+      errors.push(`${where} 的颜色不合法`);
+      ok = false;
+    }
+    if (ok) list.push(meta.hasEmoji
+      ? { id: item.id, name: item.name, emoji: item.emoji }
+      : isCityColor
+        ? { id: item.id, name: item.name, colorId: item.colorId }
+        : { id: item.id, name: item.name });
   });
+  if (kind === 'city') list = list.map(normalizeCityRecord);
   return list;
 }
 
@@ -137,9 +154,9 @@ export function validateStateData(data, options = {}) {
     return { state: null, errors, warnings };
   }
 
-  const categories = validateOptionList(data.categories, 'category', 'data.categories', errors);
-  const cities = validateOptionList(data.cities, 'city', 'data.cities', errors);
-  const payers = validateOptionList(data.payers, 'payer', 'data.payers', errors);
+  const categories = validateOptionList(data.categories, 'category', 'data.categories', errors, version);
+  const cities = validateOptionList(data.cities, 'city', 'data.cities', errors, version);
+  const payers = validateOptionList(data.payers, 'payer', 'data.payers', errors, version);
   if (categories.length === 0) errors.push('data.categories 至少需要一个用途');
   if (payers.length === 0) errors.push('data.payers 至少需要一个付款人');
   const categoryIds = new Set(categories.map((item) => item.id));
@@ -156,7 +173,7 @@ export function validateStateData(data, options = {}) {
     data.trips.forEach((item, index) => {
       const where = `data.trips 第 ${index + 1} 项`;
       const expectedKeys =
-        version === 1 ? TRIP_KEYS : version === 2 ? TRIP_KEYS_V2 : TRIP_KEYS_V3;
+        version === 1 ? TRIP_KEYS : version === 2 ? TRIP_KEYS_V2 : version === 3 ? TRIP_KEYS_V3 : TRIP_KEYS_V4;
       if (!checkObject(item, expectedKeys, where, errors)) return;
       let ok = true;
       if (!isUsableId(item.id)) {
@@ -199,9 +216,42 @@ export function validateStateData(data, options = {}) {
         errors.push(`${where} 的日历颜色不合法`);
         ok = false;
       }
-      if (version >= 3 && item.cityId !== null && !cityIds.has(item.cityId)) {
+      if (version === 3 && item.cityId !== null && !cityIds.has(item.cityId)) {
         errors.push(`${where} 的相聚城市引用不合法`);
         ok = false;
+      }
+      let itinerary = [];
+      if (version >= 4) {
+        const seenDates = new Set();
+        if (!Array.isArray(item.itinerary)) {
+          errors.push(`${where} 的城市安排不合法`);
+          ok = false;
+        } else {
+          for (const day of item.itinerary) {
+            if (!isPlainObject(day) || Object.keys(day).length !== ITINERARY_KEYS.length ||
+                !Object.prototype.hasOwnProperty.call(day, 'date') ||
+                !Object.prototype.hasOwnProperty.call(day, 'cityId')) {
+              errors.push(`${where} 的城市安排含有无效项`);
+              ok = false;
+              continue;
+            }
+            if (!isDateKey(day.date) || day.date < item.startDate || day.date > item.endDate ||
+                !cityIds.has(day.cityId) || seenDates.has(day.date)) {
+              errors.push(`${where} 的城市安排日期或城市不合法`);
+              ok = false;
+              continue;
+            }
+            seenDates.add(day.date);
+            itinerary.push({ date: day.date, cityId: day.cityId });
+          }
+          itinerary.sort((a, b) => a.date.localeCompare(b.date));
+        }
+      } else if (version === 3 && item.cityId !== null && isDateKey(item.startDate) && isDateKey(item.endDate) && item.endDate >= item.startDate) {
+        let date = item.startDate;
+        while (date <= item.endDate) {
+          itinerary.push({ date, cityId: item.cityId });
+          date = addDaysKey(date, 1);
+        }
       }
       if (!isTimestamp(item.createdAt) || !isTimestamp(item.updatedAt)) {
         errors.push(`${where} 的时间记录不合法`);
@@ -217,7 +267,7 @@ export function validateStateData(data, options = {}) {
           createdAt: item.createdAt,
           updatedAt: item.updatedAt,
           ...(version === 1 ? {} : { colorId: item.colorId }),
-          cityId: version >= 3 ? item.cityId : null,
+          itinerary,
         };
         trips.push(trip);
         tripMap.set(trip.id, trip);
@@ -229,6 +279,10 @@ export function validateStateData(data, options = {}) {
       trips = colored;
       tripMap.clear();
       for (const trip of trips) tripMap.set(trip.id, trip);
+    }
+    for (const trip of trips) {
+      if (!Array.isArray(trip.itinerary)) trip.itinerary = [];
+      if (!isTripColorId(trip.colorId)) trip.colorId = 'terracotta';
     }
   }
 
@@ -433,7 +487,7 @@ export function validateBackup(payload) {
   }
   const supported = SUPPORTED_BACKUP_VERSIONS.includes(payload.version);
   if (!supported) {
-    errors.push(`不支持的备份版本：${String(payload.version)}（当前支持版本 1、2、3）`);
+    errors.push(`不支持的备份版本：${String(payload.version)}（当前支持版本 1、2、3、4）`);
   }
   if (!isTimestamp(payload.exportedAt)) errors.push('备份文件的导出时间不合法');
   const dataResult = validateStateData(payload.data, {
@@ -475,7 +529,10 @@ export function parseBackup(text) {
 function cloneStateData(state) {
   return {
     entries: state.entries.map((entry) => ({ ...entry })),
-    trips: state.trips.map((trip) => ({ ...trip })),
+    trips: state.trips.map((trip) => ({
+      ...trip,
+      itinerary: (trip.itinerary || []).map((day) => ({ ...day })),
+    })),
     categories: state.categories.map((item) => ({ ...item })),
     cities: state.cities.map((item) => ({ ...item })),
     payers: state.payers.map((item) => ({ ...item })),

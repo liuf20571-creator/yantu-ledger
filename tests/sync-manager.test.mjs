@@ -172,7 +172,7 @@ test('同步管理器：创建共享账本、保存配置、远端只保存密�
   assert.ok(!row.ciphertext.includes('只有我能看到的备注'), '密文里不应出现备注明文');
   assert.ok(!Object.values(row).includes(identity.authToken), '服务端不应存令牌明文');
   const remote = await remoteDoc(server, identity);
-  assert.equal(remote.v, 1);
+  assert.equal(remote.v, 2);
   assert.equal(remote.collections.entries.records.length, 1);
   assert.equal(remote.collections.entries.records[0].v.note, '只有我能看到的备注');
   assert.equal(projectSyncState(remote).entries.length, 1);

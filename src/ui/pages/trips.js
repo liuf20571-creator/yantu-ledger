@@ -1,16 +1,18 @@
 import { formatPercent, formatYuan, toYuanInput } from '../../core/money.js';
 import {
+  addDaysKey,
   formatDateCN,
   formatDateRangeCN,
   getTripStatus,
+  isDateKey,
 } from '../../core/dates.js';
 import {
+  getCityColor,
   getDefaultTripColorId,
-  getTripColor,
+  getTripItinerarySummary,
   getTripSummary,
   groupEntriesByDate,
   sortTrips,
-  TRIP_COLORS,
 } from '../../core/model.js';
 import { buildHash } from '../router.js';
 import { esc } from '../dom.js';
@@ -25,6 +27,38 @@ import {
   textLink,
   tripCard,
 } from '../components.js';
+
+/** 行程编辑页的逐日城市安排。日期改变时由 App 用同一函数重绘。 */
+export function itineraryEditorHtml(state, { startDate, endDate, itinerary = [] }) {
+  if (!isDateKey(startDate) || !isDateKey(endDate) || endDate < startDate) {
+    return '<div class="itinerary-empty" data-itinerary-editor><p class="field-hint">先选择合法的开始和结束日期，再安排每天所在的城市。</p></div>';
+  }
+  const picked = new Map((itinerary || []).map((day) => [day.date, day.cityId]));
+  const rows = [];
+  let date = startDate;
+  while (date <= endDate) {
+    const selected = picked.get(date) || '';
+    const city = state.cities.find((item) => item.id === selected) || null;
+    const color = city ? getCityColor(state, city.id) : null;
+    const options = state.cities.map((item) => {
+      const itemColor = getCityColor(state, item.id);
+      return `<option value="${esc(item.id)}"${item.id === selected ? ' selected' : ''}>${esc(item.name)} · ${esc(itemColor?.name || '')}色</option>`;
+    }).join('');
+    rows.push([
+      `<div class="itinerary-row${city ? ' has-city' : ''}" data-itinerary-row data-date="${esc(date)}">`,
+      `<label class="itinerary-date" for="itinerary-${esc(date)}"><span>${esc(formatDateCN(date, { weekday: true }))}</span></label>`,
+      '<span class="itinerary-select-wrap">',
+      `<span class="itinerary-color-dot" data-itinerary-dot style="background:${color ? color.value : '#d8cfc0'}" aria-hidden="true"></span>`,
+      `<select id="itinerary-${esc(date)}" class="select itinerary-select" data-itinerary-date="${esc(date)}" aria-label="${esc(formatDateCN(date, { weekday: true }))}所在城市">`,
+      `<option value="">暂不安排</option>${options}`,
+      '</select>',
+      '</span>',
+      '</div>',
+    ].join(''));
+    date = addDaysKey(date, 1);
+  }
+  return `<div class="itinerary-editor" data-itinerary-editor>${rows.join('')}</div>`;
+}
 
 export function renderTrips({ state, today }) {
   const trips = sortTrips(state, today);
@@ -86,28 +120,18 @@ export function renderTripForm({ state, route, today }) {
   const startDate = trip?.startDate || today;
   const endDate = trip?.endDate || today;
   const budgetRaw = trip?.budgetCents ? toYuanInput(trip.budgetCents) : '';
-  const colorId = trip && getTripColor(trip.colorId) ? trip.colorId : getDefaultTripColorId(state);
-  const cityId = trip && state.cities.some((city) => city.id === trip.cityId) ? trip.cityId : '';
-  const cityOptions = state.cities.map((city) =>
-    `<option value="${esc(city.id)}"${city.id === cityId ? ' selected' : ''}>${esc(city.name)}</option>`,
-  ).join('');
-  const colorOptions = TRIP_COLORS.map((color) =>
-    [
-      `<label class="trip-color-option trip-tone-${color.id}">`,
-      `<input class="trip-color-input" type="radio" name="colorId" value="${color.id}"${color.id === colorId ? ' checked' : ''}>`,
-      `<span class="trip-color-swatch" aria-hidden="true">${icon('check', 'icon', 15)}</span>`,
-      `<span class="trip-color-name">${esc(color.name)}</span>`,
-      '</label>',
-    ].join(''),
-  ).join('');
+  const itinerary = trip?.itinerary || [];
+  const fallbackColor = trip?.colorId || getDefaultTripColorId(state);
+  const allCities = state.cities.map((item) => `<option value="${esc(item.id)}">${esc(item.name)}</option>`).join('');
 
   return [
     '<div class="page page-trip-form">',
     subpageBar(title, { backHref }),
     '<p class="page-lead">' + (isEdit
       ? '修改行程信息后，已关联的流水仍会留在这本行程账里。'
-      : '先定下时间、相聚城市和颜色，旅途中记的每一笔都可以归到这里。') + '</p>',
-    `<form class="trip-form" data-form="trip" data-mode="${isEdit ? 'edit' : 'new'}"${isEdit ? ` data-trip-id="${esc(trip.id)}"` : ''} novalidate autocomplete="off" data-dirty-form>`,
+      : '先定下时间，再按天安排所在城市。日历会用城市的颜色圈出这些日子。') + '</p>',
+    `<form class="trip-form" data-form="trip" data-mode="${isEdit ? 'edit' : 'new'}"${isEdit ? ` data-trip-id="${esc(trip.id)}"` : ''} data-itinerary-start="${esc(startDate)}" data-itinerary-end="${esc(endDate)}" novalidate autocomplete="off" data-dirty-form>`,
+    `<input type="hidden" name="colorId" value="${esc(fallbackColor)}">`,
     '<section class="card trip-form-card">',
     '<label class="field" for="trip-name">',
     '<span class="field-label">行程名称 <span class="required" aria-hidden="true">*</span></span>',
@@ -127,18 +151,18 @@ export function renderTripForm({ state, route, today }) {
     '</label>',
     '</div>',
     '<p class="field-hint">日期包含首尾两天。开始日期之后的返程日期才可选，离开时记得把最后一天也记上。</p>',
-    '<label class="field" for="trip-city">',
-    '<span class="field-label">相聚城市 <span class="optional">可选 · 用于时间线统计</span></span>',
-    `<span class="select-wrap"><select id="trip-city" class="select" name="cityId"><option value="">不标记城市</option>${cityOptions}</select></span>`,
-    '<span class="field-error" data-error-for="cityId" hidden></span>',
-    '<span class="field-hint">选上后，这段行程会计入「相处时间线」的城市统计；不选则归入「未标记城市」。记账流水里的城市仍单独记录。</span>',
-    '</label>',
-    '<fieldset class="trip-color-field">',
-    '<legend class="field-label">日历颜色 <span class="optional">用于相聚日历</span></legend>',
-    `<div class="trip-color-options" role="radiogroup" aria-label="选择日历颜色">${colorOptions}</div>`,
-    '<span class="field-error" data-error-for="colorId" hidden></span>',
-    '<p class="field-hint">有行程的日子会在「相聚日历」里用这个颜色圈出来；同一天有两段行程时，两种颜色都会出现。</p>',
-    '</fieldset>',
+    '<section class="trip-itinerary-field" aria-labelledby="trip-itinerary-title">',
+    '<div class="trip-itinerary-head">',
+    '<div><h2 id="trip-itinerary-title">每天在哪个城市 <span class="optional">可选</span></h2><p class="field-hint">可以只安排其中几天，也可以随时单日修改。日历用城市色，记账会自动带出当天的城市。</p></div>',
+    '<div class="itinerary-quick-actions">',
+    `<label class="itinerary-set-all"><span class="sr-only">把每一天都设为同一个城市</span><select class="chip chip-dashed itinerary-all-select" data-itinerary-all><option value="">全部设为…</option>${allCities}</select></label>`,
+    '<button type="button" class="chip chip-dashed" data-action="itinerary-clear">全部清空</button>',
+    '</div>',
+    '</div>',
+    itineraryEditorHtml(state, { startDate, endDate, itinerary }),
+    '<span class="field-error" data-error-for="itinerary" hidden></span>',
+    '<p class="field-hint">日期延长时，新增加的日子会沿用相邻最近一天的城市；城市颜色由「我的 → 城市管理」决定。</p>',
+    '</section>',
     '<label class="field" for="trip-budget">',
     '<span class="field-label">行程预算 <span class="optional">可选</span></span>',
     '<span class="money-input-wrap"><span class="money-prefix" aria-hidden="true">¥</span>',
@@ -156,15 +180,16 @@ export function renderTripForm({ state, route, today }) {
   ].join('');
 }
 
-function compositionCard(trip, groups, { title, kicker, iconName, filterKey }) {
+function compositionCard(state, trip, groups, { title, kicker, iconName, filterKey }) {
   const rows = groups.map((group, index) => {
     const percent = Math.min(100, Math.max(0, Number(group.percent) || 0));
     const href = buildHash('/ledger', { month: 'all', tripId: trip.id, [filterKey]: group.key });
     const emoji = filterKey === 'categoryId' && group.emoji
       ? `<span aria-hidden="true">${esc(group.emoji)}</span>`
       : '';
+    const cityColor = filterKey === 'cityId' ? getCityColor(state, group.key) : null;
     return [
-      `<a class="trip-bar-row tone-${index % 6}" href="${esc(href)}">`,
+      `<a class="trip-bar-row ${cityColor ? `trip-tone-${cityColor.id}` : `tone-${index % 6}`}" href="${esc(href)}">`,
       '<span class="trip-bar-head">',
       `<span class="trip-bar-label">${emoji}${esc(group.label)}</span>`,
       `<span class="trip-bar-value">${formatYuan(group.totalCents)}<small>${esc(formatPercent(group.percent))}</small></span>`,
@@ -206,7 +231,6 @@ export function renderTripDetail({ state, route, today }) {
     ].join('');
   }
   const status = getTripStatus(trip, today);
-  const color = getTripColor(trip.colorId) || TRIP_COLORS[0];
   const summary = getTripSummary(state, trip);
   const isInside = today >= trip.startDate && today <= trip.endDate;
   const defaultDate = isInside ? today : (today < trip.startDate ? trip.startDate : trip.endDate);
@@ -217,7 +241,31 @@ export function renderTripDetail({ state, route, today }) {
   });
   const ledgerHref = buildHash('/ledger', { month: 'all', tripId: trip.id });
   const editHref = buildHash(`/trips/${encodeURIComponent(trip.id)}/edit`);
-  const tripCity = state.cities.find((city) => city.id === trip.cityId) || null;
+  const itinerary = getTripItinerarySummary(trip);
+  const unassignedDays = Math.max(0, summary.days - itinerary.days.length);
+  const itineraryRows = itinerary.segments.map((segment) => {
+    const city = state.cities.find((item) => item.id === segment.cityId) || null;
+    const color = city ? getCityColor(state, city.id) : null;
+    const startLabel = segment.startDate.slice(5).replace('-', '/');
+    const endLabel = segment.endDate.slice(5).replace('-', '/');
+    const dateLabel = segment.startDate === segment.endDate ? startLabel : `${startLabel}–${endLabel}`;
+    return [
+      '<li class="trip-day-city-row is-segment">',
+      `<span class="trip-day-city-date">${esc(dateLabel)}</span>`,
+      '<span class="trip-day-city-value">',
+      `<span class="itinerary-color-dot" style="background:${color ? color.value : '#d8cfc0'}" aria-hidden="true"></span>`,
+      `<span>${esc(city?.name || '未知城市')}</span><small>${segment.days} 天</small>`,
+      '</span>',
+      '</li>',
+    ].join('');
+  }).join('');
+  const cityCount = itinerary.cityIds.length;
+  const heroCityText = cityCount === 0
+    ? '还没安排行程城市'
+    : cityCount === 1
+      ? `相聚在${state.cities.find((city) => city.id === itinerary.cityIds[0])?.name || '未知城市'}`
+      : `走过 ${cityCount} 座城市`;
+  const heroColor = cityCount ? getCityColor(state, itinerary.cityIds[0]) : null;
 
   let content = '';
   if (summary.count === 0) {
@@ -247,13 +295,13 @@ export function renderTripDetail({ state, route, today }) {
     ].join('')).join('');
     content = [
       '<div class="trip-composition-grid">',
-      compositionCard(trip, summary.cityGroups, {
+      compositionCard(state, trip, summary.cityGroups, {
         title: '城市分布',
         kicker: '走了哪些地方',
         iconName: 'pin',
         filterKey: 'cityId',
       }),
-      compositionCard(trip, summary.categoryGroups, {
+      compositionCard(state, trip, summary.categoryGroups, {
         title: '用途构成',
         kicker: '钱花在哪里',
         iconName: 'tag',
@@ -270,16 +318,15 @@ export function renderTripDetail({ state, route, today }) {
   return [
     '<div class="page page-trip-detail">',
     bar,
-    '<section class="trip-hero">',
+    `<section class="trip-hero${heroColor ? ` trip-hero-city-toned trip-tone-${heroColor.id}` : ''}">`,
     '<span class="trip-hero-stamp" aria-hidden="true">途</span>',
     '<div class="trip-hero-top">',
     statusBadge(status),
-    `<span class="trip-color-chip trip-tone-${color.id}"><span class="trip-color-chip-dot" aria-hidden="true"></span>${esc(color.name)}色</span>`,
     `<span class="trip-hero-span">${summary.days} 天的行程</span>`,
     '</div>',
     `<h2 class="trip-hero-name">${esc(trip.name)}</h2>`,
     `<p class="trip-hero-dates">${icon('calendar', 'icon', 18)}${esc(formatDateRangeCN(trip.startDate, trip.endDate))}</p>`,
-    `<p class="trip-hero-city">${icon('pin', 'icon', 18)}<span>${tripCity ? `相聚在${esc(tripCity.name)}` : '还没标记相聚城市'}</span>${tripCity ? '' : `<a href="${esc(editHref)}">去补上</a>`}</p>`,
+    `<p class="trip-hero-city">${icon('pin', 'icon', 18)}<span>${esc(heroCityText)}</span>${cityCount === 0 ? `<a href="${esc(editHref)}">去安排</a>` : ''}</p>`,
     '<div class="trip-hero-total">',
     '<div><span class="trip-hero-total-label">已花费</span>',
     `<strong class="trip-hero-amount">${formatYuan(summary.totalCents)}</strong></div>`,
@@ -298,6 +345,14 @@ export function renderTripDetail({ state, route, today }) {
     '<div class="trip-hero-actions">',
     `<a class="btn btn-light btn-block" href="${esc(addHref)}">${icon('plus', 'icon', 19)}记一笔到行程</a>`,
     '</div>',
+    '</section>',
+    '<section class="card trip-itinerary-summary" aria-labelledby="trip-itinerary-summary-title">',
+    '<div class="card-heading"><div><p class="card-kicker">一路走过的城市</p><h2 id="trip-itinerary-summary-title">每天的城市安排</h2></div>',
+    `<a class="itinerary-edit-link" href="${esc(editHref)}">${icon('edit', 'icon', 15)}调整安排</a></div>`,
+    itinerary.segments.length > 0
+      ? `<ul class="trip-day-city-list">${itineraryRows}</ul>${unassignedDays > 0 ? `<p class="trip-itinerary-unassigned">另有 ${unassignedDays} 天未安排城市，日历会沿用旧行程色兜底。</p>` : ''}`
+      : '<p class="trip-itinerary-empty">还没有安排每天所在的城市，可以点「调整安排」逐日选择。</p>',
+    '<p class="field-hint">颜色来自城市管理；修改城市颜色后，日历、行程与统计会一起更新。</p>',
     '</section>',
     content,
     '<div class="trip-danger-zone">',

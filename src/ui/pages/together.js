@@ -9,7 +9,14 @@ import {
   monthCalendar,
   todayKey,
 } from '../../core/dates.js';
-import { getTripColor, TRIP_COLORS } from '../../core/model.js';
+import {
+  getCityColor,
+  getTripColor,
+  getTripColorIdForDate,
+  getTripItinerary,
+  getTripItinerarySummary,
+  TRIP_COLORS,
+} from '../../core/model.js';
 import { getTogetherMilestone } from '../../core/story.js';
 import {
   getAllTripsRange,
@@ -29,6 +36,24 @@ const WEEKDAYS = ['一', '二', '三', '四', '五', '六', '日'];
 
 function colorOf(trip) {
   return getTripColor(trip.colorId) || TRIP_COLORS[0];
+}
+
+function dayColor(state, trip, date) {
+  return getTripColor(getTripColorIdForDate(state, trip, date)) || colorOf(trip);
+}
+
+function explicitCityId(trip, date) {
+  return getTripItinerary(trip).find((day) => day.date === date)?.cityId || '';
+}
+
+function cityNamesOf(state, trip) {
+  const ids = getTripItinerarySummary(trip).cityIds;
+  return ids.map((id) => state.cities.find((city) => city.id === id)?.name).filter(Boolean);
+}
+
+function leadColor(state, trip) {
+  const first = getTripItinerary(trip)[0];
+  return first ? dayColor(state, trip, first.date) : colorOf(trip);
 }
 
 function sameRange(a, b) {
@@ -56,23 +81,28 @@ function hrefFor({ month, range, day }) {
   return buildHash('/together', params);
 }
 
-function ringStyle(trips) {
-  const slice = 360 / trips.length;
-  const stops = trips.map((trip, index) => {
+function ringStyle(colors) {
+  const slice = 360 / colors.length;
+  const stops = colors.map((color, index) => {
     const start = Math.round(index * slice);
     const end = Math.round((index + 1) * slice);
-    return `${colorOf(trip).value} ${start}deg ${end}deg`;
+    return `${color.value} ${start}deg ${end}deg`;
   });
   return `conic-gradient(from -90deg, ${stops.join(', ')})`;
 }
 
-function dayAriaLabel(date, trips, today) {
+function dayAriaLabel(state, date, trips, today) {
   const label = formatDateCN(date, { weekday: true });
   const future = date > today;
   if (!trips.length) {
     return future ? `${label}，还没安排，这天没有行程` : `${label}，异地，这天没有行程`;
   }
-  const names = trips.map((trip) => `${trip.name}（${colorOf(trip).name}）`).join('、');
+  const names = trips.map((trip) => {
+    const color = dayColor(state, trip, date);
+    const cityId = explicitCityId(trip, date);
+    const cityName = cityId ? state.cities.find((city) => city.id === cityId)?.name : '';
+    return `${trip.name}（${cityName ? `${cityName}，` : ''}${color.name}）`;
+  }).join('、');
   return `${label}，${future ? '计划在一起' : '在一起'}：${names}`;
 }
 
@@ -90,26 +120,31 @@ function calendarHtml(state, view, today) {
               return `<span class="together-day is-outside" role="gridcell" aria-hidden="true"><span class="together-day-disc">${cell.day}</span></span>`;
             }
             const trips = getTripsOnDate(state, cell.date);
-            const color = trips.length ? colorOf(trips[0]) : null;
+            const dayColors = [];
+            for (const trip of trips) {
+              const itemColor = dayColor(state, trip, cell.date);
+              if (!dayColors.some((color) => color.id === itemColor.id)) dayColors.push(itemColor);
+            }
+            const color = dayColors[0] || null;
             const classes = ['together-day'];
             const styles = [];
-            if (trips.length) {
+            if (color) {
               classes.push('has-trip', `trip-tone-${color.id}`);
               styles.push(`--tone:${color.value}`, `--tone-ink:${color.foreground}`, `--tone-soft:${color.soft}`);
-              if (trips.length > 1) {
+              if (dayColors.length > 1) {
                 classes.push('has-multi');
-                styles.push(`--ring:${ringStyle(trips)}`);
+                styles.push(`--ring:${ringStyle(dayColors)}`);
               }
             }
             if (cell.date === today) classes.push('is-today');
             if (cell.date === view.day) classes.push('is-selected');
-            const label = dayAriaLabel(cell.date, trips, today);
+            const label = dayAriaLabel(state, cell.date, trips, today);
             return [
               `<button type="button" class="${classes.join(' ')}" role="gridcell" data-action="select-together-day" data-together-date="${cell.date}"`,
               ` aria-pressed="${cell.date === view.day ? 'true' : 'false'}" aria-label="${esc(label)}"`,
               styles.length ? ` style="${styles.join(';')}"` : '',
               `><span class="together-day-disc" aria-hidden="true">${cell.day}</span>`,
-              trips.length > 1 ? '<span class="together-day-multi" aria-hidden="true"></span>' : '',
+              dayColors.length > 1 ? '<span class="together-day-multi" aria-hidden="true"></span>' : '',
               '</button>',
             ].join('');
           })
@@ -118,10 +153,10 @@ function calendarHtml(state, view, today) {
     .join('');
   return [
     '<section class="card together-calendar-card" data-together-calendar aria-label="相聚日历">',
-    `<div class="together-calendar-caption"><span>${esc(formatMonthCN(view.month))}</span><span class="together-calendar-cities"><i></i>有行程的日子</span></div>`,
+    `<div class="together-calendar-caption"><span>${esc(formatMonthCN(view.month))}</span><span class="together-calendar-cities"><i></i>有行程的日子 · 按城市上色</span></div>`,
     `<div class="together-weekdays" aria-hidden="true">${weekdays}</div>`,
     `<div class="together-calendar-body" role="grid" aria-label="${esc(formatMonthCN(view.month))}，周一开头">${cells}</div>`,
-    '<p class="together-calendar-note">圈起来的日期是在一起的日子；一天有两段行程时，圆圈会分成两种颜色。</p>',
+    '<p class="together-calendar-note">圈起来的日期是在一起的日子，颜色来自当天所在的城市；同一天有不同城市时，圆圈会分成对应的颜色。</p>',
     '</section>',
   ].join('');
 }
@@ -130,13 +165,14 @@ function legendHtml(state, view) {
   const trips = getTripsInMonth(state, view.month);
   const items = trips
     .map((trip) => {
-      const color = colorOf(trip);
+      const color = leadColor(state, trip);
+      const cityNames = cityNamesOf(state, trip);
       const dates = formatDateRangeCN(trip.startDate, trip.endDate);
       return [
         `<a class="together-legend-item trip-tone-${color.id}" href="${esc(buildHash(`/trips/${trip.id}`))}" data-trip-id="${esc(trip.id)}" aria-label="${esc(`${trip.name}，${dates}，查看行程详情`)}">`,
         '<span class="together-legend-dot" aria-hidden="true"></span>',
         `<span class="together-legend-copy"><strong>${esc(trip.name)}</strong><small>${esc(dates)}</small></span>`,
-        `<span class="together-legend-days">${esc(color.name)}</span>`,
+        `<span class="together-legend-days">${esc(cityNames.length ? cityNames.slice(0, 2).join('·') + (cityNames.length > 2 ? '…' : '') : color.name)}</span>`,
         icon('chevron-right', 'icon together-legend-arrow', 17),
         '</a>',
       ].join('');
@@ -186,12 +222,14 @@ function dayInfoHtml(state, view, today) {
         '<div class="together-day-trips">',
         trips
           .map((trip) => {
-            const color = colorOf(trip);
+            const color = dayColor(state, trip, view.day);
+            const cityId = explicitCityId(trip, view.day);
+            const cityName = cityId ? state.cities.find((city) => city.id === cityId)?.name : '';
             return [
               `<a class="together-day-trip trip-tone-${color.id}" href="${esc(buildHash(`/trips/${trip.id}`))}" data-trip-id="${esc(trip.id)}">`,
               '<span class="together-day-trip-dot" aria-hidden="true"></span>',
               `<span class="together-day-trip-copy"><strong>${esc(trip.name)}</strong><small>${esc(formatDateRangeCN(trip.startDate, trip.endDate))}</small></span>`,
-              `<span class="together-day-trip-color">${esc(color.name)}</span>`,
+              `<span class="together-day-trip-color">${esc(cityName ? `${cityName} · ${color.name}` : color.name)}</span>`,
               icon('chevron-right', 'icon together-day-trip-arrow', 17),
               '</a>',
             ].join('');

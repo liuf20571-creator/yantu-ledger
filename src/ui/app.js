@@ -7,6 +7,8 @@ import {
   deleteOption,
   deleteTrip,
   findTripForDate,
+  getCityColor,
+  getTripCityIdForDate,
   OPTION_META,
   setCategoryBudget,
   setMonthlyBudget,
@@ -23,6 +25,7 @@ import {
   parseYuan,
 } from '../core/money.js';
 import {
+  addDaysKey,
   formatDateCN,
   isDateKey,
   isMonthKey,
@@ -55,6 +58,7 @@ import { renderHome } from './pages/home.js';
 import { renderLedger } from './pages/ledger.js';
 import { renderStats } from './pages/stats.js';
 import {
+  itineraryEditorHtml,
   renderTripDetail,
   renderTripForm,
   renderTrips,
@@ -412,6 +416,7 @@ export class App {
         case 'select-calendar-day': this.selectCalendarDay(el); break;
         case 'select-together-day': this.selectTogetherDay(el); break;
         case 'delete-trip': await this.deleteTripAction(el); break;
+        case 'itinerary-clear': this.itineraryClear(el); break;
         case 'clear-together-since': await this.clearTogetherSince(); break;
         case 'delete-anniversary': await this.deleteAnniversaryAction(el); break;
         case 'delete-option': await this.deleteOptionAction(el); break;
@@ -542,7 +547,10 @@ export class App {
   pickCity(el) {
     const form = this.entryForm(el);
     if (!form) return;
+    delete form.dataset.autoCityId;
+    delete form.dataset.autoBaseCity;
     this.setCitySelection(form, el.dataset.value || '');
+    this.updateAutoCityHint(form);
     this.clearFieldError(form, 'cityId');
   }
 
@@ -567,7 +575,10 @@ export class App {
     try {
       const { item, state } = addOption(this.state, 'city', { name });
       const persisted = this.persist(state);
+      delete form.dataset.autoCityId;
+      delete form.dataset.autoBaseCity;
       this.setCitySelection(form, item.id);
+      this.updateAutoCityHint(form);
       this.clearFieldError(form, 'cityId');
       if (persisted.ok) showToast(`已添加城市「${item.name}」`);
       else showToast('城市已加到当前页面，但还没写入本机，请先导出备份', 'error');
@@ -638,8 +649,130 @@ export class App {
     if (!isDateKey(date)) return;
     const matching = findTripForDate(this.state, date);
     select.value = matching ? matching.id : '';
+    const autoCity = matching ? getTripCityIdForDate(this.state, matching, date) : null;
+    this.applyAutoCity(form, autoCity);
     this.clearFieldError(form, 'date');
     this.clearFieldError(form, 'tripId');
+  }
+
+  applyTripToCity(form) {
+    const dateInput = form.querySelector('[name="date"]');
+    const select = form.querySelector('select[name="tripId"]');
+    if (!dateInput || !select) return;
+    const date = dateInput.value;
+    const trip = this.state.trips.find((item) => item.id === select.value);
+    const cityId = trip && isDateKey(date) ? getTripCityIdForDate(this.state, trip, date) : null;
+    this.applyAutoCity(form, cityId);
+    this.clearFieldError(form, 'tripId');
+  }
+
+  updateAutoCityHint(form) {
+    const hint = form.querySelector('[data-auto-city-hint]');
+    if (!hint) return;
+    const city = this.state.cities.find((item) => item.id === (form.dataset.autoCityId || ''));
+    hint.hidden = !city;
+    hint.textContent = city ? `已按行程匹配：${city.name}。也可以改选其他城市，改选后不会再自动覆盖。` : '';
+  }
+
+  applyAutoCity(form, cityId) {
+    const previousAuto = form.dataset.autoCityId || '';
+    const hidden = form.querySelector('input[name="cityId"]');
+    const currentCity = hidden ? hidden.value : '';
+    if (cityId) {
+      if (!currentCity || currentCity === previousAuto) {
+        if (!previousAuto) form.dataset.autoBaseCity = currentCity;
+        this.setCitySelection(form, cityId);
+        form.dataset.autoCityId = cityId;
+      } else {
+        delete form.dataset.autoCityId;
+      }
+    } else {
+      if (previousAuto && currentCity === previousAuto) {
+        this.setCitySelection(form, form.dataset.autoBaseCity || '');
+      }
+      delete form.dataset.autoCityId;
+    }
+    this.updateAutoCityHint(form);
+  }
+
+  readTripItinerary(form) {
+    const selects = [...form.querySelectorAll('[data-itinerary-date]')];
+    if (selects.length === 0) return Array.isArray(form._itineraryDraft) ? form._itineraryDraft : [];
+    const days = selects.map((select) => ({ date: select.dataset.itineraryDate, cityId: select.value }))
+      .filter((day) => day.cityId);
+    form._itineraryDraft = days;
+    return days;
+  }
+
+  refreshTripItinerary(form) {
+    const rows = [...form.querySelectorAll('[data-itinerary-row]')];
+    for (const row of rows) {
+      const select = row.querySelector('[data-itinerary-date]');
+      const city = select ? this.state.cities.find((item) => item.id === select.value) : null;
+      const color = city ? getCityColor(this.state, city.id) : null;
+      row.classList.toggle('has-city', Boolean(city));
+      const dot = row.querySelector('[data-itinerary-dot]');
+      if (dot) dot.style.background = color ? color.value : '#d8cfc0';
+    }
+  }
+
+  rerenderTripItinerary(form) {
+    const startInput = form.querySelector('[name="startDate"]');
+    const endInput = form.querySelector('[name="endDate"]');
+    const editor = form.querySelector('[data-itinerary-editor]');
+    if (!startInput || !endInput || !editor) return;
+    const oldDates = new Set([...form.querySelectorAll('[data-itinerary-date]')].map((select) => select.dataset.itineraryDate));
+    const itinerary = this.readTripItinerary(form);
+    if (endInput.min !== startInput.value) {
+      endInput.min = startInput.value;
+      if (isDateKey(startInput.value) && isDateKey(endInput.value) && endInput.value < startInput.value) {
+        endInput.value = startInput.value;
+      }
+    }
+    const startDate = startInput.value;
+    const endDate = endInput.value;
+    const kept = itinerary.filter((day) => day.date >= startDate && day.date <= endDate);
+    if (isDateKey(startDate) && isDateKey(endDate) && endDate >= startDate) {
+      let cursor = startDate;
+      while (cursor <= endDate) {
+        if (!oldDates.has(cursor)) {
+          const cityId = getTripCityIdForDate(this.state, { startDate, endDate, itinerary: kept }, cursor);
+          if (cityId) kept.push({ date: cursor, cityId });
+        }
+        cursor = addDaysKey(cursor, 1);
+      }
+      kept.sort((a, b) => a.date.localeCompare(b.date));
+    }
+    form._itineraryDraft = kept;
+    const next = itineraryEditorHtml(this.state, {
+      startDate,
+      endDate,
+      itinerary: kept,
+    });
+    editor.outerHTML = next;
+    form.dataset.itineraryStart = startDate;
+    form.dataset.itineraryEnd = endDate;
+    this.refreshTripItinerary(form);
+  }
+
+  itinerarySetAll(el, cityId) {
+    const form = el.closest('form[data-form="trip"]');
+    if (!form || !this.state.cities.some((city) => city.id === cityId)) return;
+    for (const select of form.querySelectorAll('[data-itinerary-date]')) select.value = cityId;
+    this.readTripItinerary(form);
+    this.refreshTripItinerary(form);
+    this.clearFieldError(form, 'itinerary');
+    this.dirty = true;
+  }
+
+  itineraryClear(el) {
+    const form = el.closest('form[data-form="trip"]');
+    if (!form) return;
+    for (const select of form.querySelectorAll('[data-itinerary-date]')) select.value = '';
+    form._itineraryDraft = [];
+    this.refreshTripItinerary(form);
+    this.clearFieldError(form, 'itinerary');
+    this.dirty = true;
   }
 
   // ---- 输入 / 选择 / 文件 ---------------------------------------------------
@@ -676,10 +809,32 @@ export class App {
       if (form && form.dataset.mode === 'add') this.applyDateToTrip(form);
       return;
     }
-    if (target.matches('[data-trip-start]')) {
+    if (target.matches('form[data-form="entry"] select[name="tripId"]')) {
       const form = target.closest('form');
-      const end = form ? form.querySelector('input[name="endDate"]') : null;
-      if (end) end.min = target.value;
+      if (form && form.dataset.mode === 'add') this.applyTripToCity(form);
+      return;
+    }
+    if (target.matches('form[data-form="trip"] [name="startDate"], form[data-form="trip"] [name="endDate"]')) {
+      const form = target.closest('form');
+      if (form) this.rerenderTripItinerary(form);
+      return;
+    }
+    if (target.matches('form[data-form="trip"] [data-itinerary-date]')) {
+      const form = target.closest('form');
+      if (form) {
+        this.readTripItinerary(form);
+        this.refreshTripItinerary(form);
+        this.clearFieldError(form, 'itinerary');
+      }
+      return;
+    }
+    if (target.matches('form[data-form="trip"] [data-itinerary-all]')) {
+      const form = target.closest('form');
+      if (form) {
+        this.itinerarySetAll(form, target.value);
+        target.value = '';
+      }
+      return;
     }
   }
 
@@ -784,13 +939,14 @@ export class App {
       return field ? String(field.value ?? '') : '';
     };
     const budgetParsed = parseOptionalYuan(valueOf('budget'));
+    const itinerary = this.readTripItinerary(form);
     const draft = {
       name: valueOf('name'),
       startDate: valueOf('startDate'),
       endDate: valueOf('endDate'),
       budgetCents: budgetParsed.ok ? budgetParsed.cents : null,
       colorId: valueOf('colorId'),
-      cityId: valueOf('cityId') || null,
+      itinerary,
     };
     const mode = form.dataset.mode;
     const validation = validateTrip(this.state, draft, { editingId: mode === 'edit' ? form.dataset.tripId : null });
@@ -962,6 +1118,7 @@ export class App {
     };
     const input = { name: valueOf('name') };
     if (kind === 'category') input.emoji = valueOf('emoji');
+    if (kind === 'city') input.colorId = valueOf('colorId');
     try {
       const { item, state } = addOption(this.state, kind, input);
       const persisted = this.persist(state);
@@ -987,6 +1144,7 @@ export class App {
     };
     const input = { name: valueOf('name') };
     if (kind === 'category') input.emoji = valueOf('emoji');
+    if (kind === 'city') input.colorId = valueOf('colorId');
     try {
       const { item, state } = updateOption(this.state, kind, id, input);
       const persisted = this.persist(state);
